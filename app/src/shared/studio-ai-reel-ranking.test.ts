@@ -1,0 +1,8 @@
+import {describe,it,expect} from "vitest";
+import {buildReelRanking,parseReelRanking} from "./studio-ai-reel-ranking";
+const nonce="12345678-1234-1234-1234-123456789abc";
+const cues=Array.from({length:32},(_,i)=>({id:"secret-"+i,startMs:i*5000,endMs:(i+1)*5000,text:"Actual dialogue "+i}));
+describe("comparative local reel ranking",()=>{
+ it("samples retained whole-caption ranges across a bounded episode and only exposes text aliases",()=>{const c=buildReelRanking(cues,160000,[{startMs:0,endMs:30000},{startMs:40000,endMs:160000}],15000,"funny standalone moments",nonce);expect(c.candidates.length).toBeGreaterThan(2);expect(c.eligibleCount).toBeGreaterThanOrEqual(c.candidates.length);expect(c.prompt.length).toBeLessThanOrEqual(3900);expect(c.prompt).not.toContain("secret-");expect(c.candidates.every(x=>x.endMs<=30000||x.startMs>=40000)).toBe(true);const p=parseReelRanking(JSON.stringify({schema:"studio.local-ranking.v1",nonce,choices:[{ref:c.candidates[1].ref,reason:"Actual dialogue"}]}),c);expect(p[0]).toMatchObject(c.candidates[1]);});
+ it("rejects invented refs, stale responses and extra timing; allows a genuine shortfall",()=>{const c=buildReelRanking(cues,160000,[{startMs:0,endMs:160000}],15000,"funny",nonce);const reply=(choices:unknown[],n=nonce)=>JSON.stringify({schema:"studio.local-ranking.v1",nonce:n,choices});expect(parseReelRanking(reply([]),c)).toEqual([]);expect(()=>parseReelRanking(reply([{ref:"fake",reason:"bad"}]),c)).toThrow();expect(()=>parseReelRanking(reply([{ref:"clip-1",reason:"bad",startMs:0}]),c)).toThrow();expect(()=>parseReelRanking(reply([],"stale"),c)).toThrow();});
+});

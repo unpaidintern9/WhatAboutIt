@@ -21,13 +21,22 @@ export function directionFacts(value:unknown){
  if(typeof d.allow_reactions==="boolean")facts.push("Reactions: "+(d.allow_reactions?"reviewed cues required":"off"));
  return facts;
 }
-export type RenderDirectionEvidence={settings:string[];shots:{startTicks:number;endTicks:number;camera:string;reason:string;speaker:string;shotType:string}[];omittedShots:number;dialogue:{kind:string;startTicks:number;endTicks:number;quote:string;interpretation:string}[];captions?:{audits:number;accepted:number;excluded:number;valid:number;duplicateExact:number;invalid:number}};
+export type CaptionEditorialEvidence={status:"EDITORIAL_REVIEW_REQUIRED"|"NO_STRUCTURAL_CONCERNS_DETECTED";concerns:{kind:string;startTicks:number;endTicks:number}[];additionalConcerns:number};
+export type RenderDirectionEvidence={captionEditorial?:CaptionEditorialEvidence;settings:string[];shots:{startTicks:number;endTicks:number;camera:string;reason:string;speaker:string;shotType:string}[];omittedShots:number;dialogue:{kind:string;startTicks:number;endTicks:number;quote:string;interpretation:string}[];captions?:{audits:number;accepted:number;excluded:number;valid:number;duplicateExact:number;invalid:number}};
 const bounded=(x:unknown,max:number)=>typeof x==="string"&&x.length<=max?x:"";
+export function parseCaptionEditorial(value:unknown):CaptionEditorialEvidence|undefined{
+ const v=record(value);
+ if(v.schema_version!==1||v.clock!=="output_ticks_90000"||v.listening_performed!==false||v.word_accuracy_verified!==false||v.source_quotations_modified!==false||v.automatic_word_removal!==false||(v.status!=="EDITORIAL_REVIEW_REQUIRED"&&v.status!=="NO_STRUCTURAL_CONCERNS_DETECTED")||!Array.isArray(v.concerns)||v.concerns.length>100||!ticks(v.additional_concerns))return undefined;
+ const allowed=["source_word_ownership_review","repeated_word_requires_source_listening","possible_mixed_dialogue_fragment","caption_readability_review"];
+ const concerns=rows(v.concerns).flatMap(c=>allowed.includes(string(c.kind))&&ticks(c.start_ticks)&&ticks(c.end_ticks)&&c.end_ticks>c.start_ticks&&c.automatic_correction===false?[{kind:string(c.kind),startTicks:c.start_ticks,endTicks:c.end_ticks}]:[]);
+ if(concerns.length!==v.concerns.length||(v.status==="NO_STRUCTURAL_CONCERNS_DETECTED"&&(concerns.length||v.additional_concerns)))return undefined;
+ return {status:v.status,concerns,additionalConcerns:v.additional_concerns};
+}
 export function renderDirectionEvidence(value:unknown):RenderDirectionEvidence{
  const v=record(value),configuration=record(record(v.effective_configuration).production??v.production),rawShots=rows(v.edited_camera_timeline);
  const shots=rawShots.slice(0,128).flatMap(s=>ticks(s.start_ticks)&&ticks(s.end_ticks)&&s.end_ticks>s.start_ticks&&bounded(s.camera_id,180)&&bounded(s.reason,500)?[{startTicks:s.start_ticks,endTicks:s.end_ticks,camera:string(s.camera_id),reason:string(s.reason),speaker:bounded(s.target_speaker,180),shotType:bounded(s.shot_type,80)}]:[]);
  const ctx=record(v.conversation_direction_context),dialogue=ctx.owner_approved===false?rows(ctx.cues).slice(0,8).flatMap(c=>["story","substantive-question","acknowledgment","payoff","possible-shared-reaction"].includes(string(c.kind))&&ticks(c.start_ticks)&&ticks(c.end_ticks)&&c.end_ticks>c.start_ticks&&bounded(c.exact_quote,12000)&&bounded(c.interpretation,2000)&&c.reaction_authorized===false?[{kind:string(c.kind),startTicks:c.start_ticks,endTicks:c.end_ticks,quote:string(c.exact_quote),interpretation:string(c.interpretation)}]:[]):[];
  const audits=rows(v.caption_quality),cues=rows(v.captions),valid=cues.filter(c=>ticks(c.start_ticks)&&ticks(c.end_ticks)&&c.end_ticks>c.start_ticks&&bounded(c.text,10000).trim()),keys=new Set<string>();
  let duplicateExact=0;for(const c of valid){const key=JSON.stringify([c.start_ticks,c.end_ticks,c.text]);if(keys.has(key))duplicateExact++;keys.add(key);}
- return {settings:directionFacts(configuration),shots,omittedShots:rawShots.length-shots.length,dialogue,captions:audits.length||cues.length?{audits:audits.length,accepted:audits.reduce((n,x)=>n+rows(x.accepted_intervals).length,0),excluded:audits.reduce((n,x)=>n+rows(x.rejected_intervals).length,0),valid:valid.length,duplicateExact,invalid:cues.length-valid.length}:undefined};
+ return {captionEditorial:parseCaptionEditorial(v.caption_editorial_review),settings:directionFacts(configuration),shots,omittedShots:rawShots.length-shots.length,dialogue,captions:audits.length||cues.length?{audits:audits.length,accepted:audits.reduce((n,x)=>n+rows(x.accepted_intervals).length,0),excluded:audits.reduce((n,x)=>n+rows(x.rejected_intervals).length,0),valid:valid.length,duplicateExact,invalid:cues.length-valid.length}:undefined};
 }

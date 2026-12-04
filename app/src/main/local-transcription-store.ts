@@ -11,7 +11,7 @@ import type { IncomingMessage } from "node:http";
 import type { LocalTranscriptionProgress, LocalTranscriptionResult, LocalTranscriptionStatus } from "../shared/local-transcription";
 import { parseWhisperJson } from "../shared/local-transcription";
 import { getAppDataRoot, getEpisodesRoot } from "./config-service";
-import { getMediaDurationMs, runFfmpegWithProgress } from "./ffmpeg-tools";
+import { getMediaDurationMs, runFfmpegWithProgress, runFfmpeg, type MediaTools } from "./ffmpeg-tools";
 import { logger } from "./logger";
 
 const execFileAsync = promisify(execFile);
@@ -392,6 +392,34 @@ export async function transcribeEpisodeLocally(
   }
 }
 
+/** Reuse the installed, checksum-pinned Whisper engine. Native caller supplies only previously attested local paths.
+ * Independent microphone ASR is speech evidence, not biometric speaker diarization. No model download or upload. */
+export async function analyzeLocalReelSpeech(episodeId:string,inputs:{file:string;startMs:number}[],durationMs:number,folder:string,tools:MediaTools,signal:AbortSignal){
+ if(process.platform!=="win32"||process.arch!=="x64")throw Error("Speech-aware local direction requires the installed Windows Whisper runtime.");
+ if(activeTranscription||inputs.length!==2||!Number.isSafeInteger(durationMs)||durationMs<2000||durationMs>120000||inputs.some(x=>!Number.isSafeInteger(x.startMs)||x.startMs<0))throw Error("Local speech analysis is busy or invalid.");
+ const controller=new AbortController(),combined=AbortSignal.any([signal,controller.signal]);
+ activeTranscription={episodeId,controller};
+ try{
+  const paths=transcriptionPaths();
+  if(!await runtimeIsVerified(paths)||!await pathExists(paths.model)||(await fs.stat(paths.model)).size!==LOCAL_WHISPER_MODEL.sizeBytes||await sha256File(paths.model)!==LOCAL_WHISPER_MODEL.sha256)throw Error("Install/verify local transcription in Review before enabling speech-aware direction.");
+  const result:{startMs:number;endMs:number}[][]=[];
+  for(const [i,input] of inputs.entries()){
+   throwIfAborted(combined);
+   const wav=path.join(folder,"speech-"+i+".wav"),prefix=path.join(folder,"speech-"+i);
+   await runFfmpeg(["-y","-v","error","-ss",(input.startMs/1000).toFixed(3),"-i",input.file,"-t",(durationMs/1000).toFixed(3),"-map","0:a:0","-vn","-ac","1","-ar","16000","-c:a","pcm_s16le",wav],tools,combined);
+   throwIfAborted(combined);
+   await runWhisper(paths.executable,paths.model,wav,prefix,combined,()=>undefined);
+   throwIfAborted(combined);
+   const json=prefix+".json";
+   if((await fs.stat(json)).size>2*1024*1024)throw Error("Speech analysis exceeded its bound.");
+   const cues=parseWhisperJson(JSON.parse(await fs.readFile(json,"utf8"))).filter(c=>c.startMs>=0&&c.endMs<=durationMs+250&&c.endMs>c.startMs).map(c=>({startMs:c.startMs,endMs:Math.min(durationMs,c.endMs)})).filter(c=>c.endMs>c.startMs);
+   if(cues.length>300)throw Error("Speech analysis interval bound exceeded.");
+   result.push(cues);
+  }
+  if(!result.some(x=>x.length))throw Error("No recognized local microphone speech. Review the sources.");
+  return {method:"isolated-whisper-speech-v1" as const,model:LOCAL_WHISPER_MODEL.name,intervalsA:result[0],intervalsB:result[1]};
+ }finally{if(activeTranscription?.controller===controller)activeTranscription=undefined;}
+}
 export function cancelLocalTranscription(episodeId: string) {
   if (!activeTranscription || activeTranscription.episodeId !== episodeId) return false;
   activeTranscription.controller.abort();

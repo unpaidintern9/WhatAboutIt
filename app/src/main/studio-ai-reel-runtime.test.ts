@@ -17,7 +17,7 @@ describe("real synchronized portrait reel",()=>{
    }
    for(const [id,freq] of [["m1","440"],["m2","660"]]){
     const f=path.join(folder,id+".wav");await runFfmpeg(["-y","-v","error","-f","lavfi","-i","sine=frequency="+freq+":sample_rate=48000:duration=4","-c:a","pcm_s16le",f],tools);files[id]=f;
-    const data=await fs.readFile(f);sources.push({id,kind:"audio",durationMs:4000,offsetMs:0,focusX:.5,focusY:.5,bytes:data.length,sha256:createHash("sha256").update(data).digest("hex")});
+    const data=await fs.readFile(f);sources.push({id,kind:"audio",durationMs:4000,offsetMs:0,focusX:.5,focusY:.5,gain:id==="m1"?.5:1.5,bytes:data.length,sha256:createHash("sha256").update(data).digest("hex")});
    }
    const plan:ReelPlan={id:"fixture",episodeId:"ep",draftVersion:1,sourceRevision:"source",startMs:500,endMs:3500,cameraA:"a",cameraB:"b",wideCamera:"wide",micA:"m1",micB:"m2",mode:"auto",sourceChecks:sources,shots:[{startMs:0,endMs:1000,layout:"speaker-a",reason:"Fixture"},{startMs:1000,endMs:2000,layout:"stack",reason:"Fixture"},{startMs:2000,endMs:3000,layout:"wide",reason:"Fixture"}],captions:[{startMs:200,endMs:2800,text:"Both speakers"}],captionTiming:"centisecond-nearest",audio:"continuous-two-microphone-mix",width:1080,height:1920,fps:30,qualityStatus:"EDITORIAL_REVIEW_REQUIRED",planHash:"fixture",expiresAt:0};
    const ass=path.join(folder,"caption proof.ass"),output=path.join(folder,"out.mp4");await fs.writeFile(ass,reelAss(plan.captions));await runFfmpeg(reelRenderArgs(plan,files,ass,output),tools);
@@ -44,6 +44,14 @@ describe("real synchronized portrait reel",()=>{
    }
    for(const frame of [60,75,89])assertColor(await pixel(output,frame,540,400,"wide-"+frame),"green","Wide frame "+frame);
    await runFfmpeg(["-v","error","-i",output,"-map","0:v:0","-map","0:a:0","-f","null","-"],tools);
+   const pcm=path.join(folder,"decoded-audio.pcm");
+   await runFfmpeg(["-y","-v","error","-i",output,"-map","0:a:0","-ac","1","-ar","48000","-f","s16le",pcm],tools);
+   const decoded=await fs.readFile(pcm),n=decoded.length/2;
+   expect(n).toBeGreaterThan(3*48000-2048);expect(n).toBeLessThan(3*48000+2048);
+   const sample=(i:number)=>decoded.readInt16LE(i*2)/32768;
+   for(const center of [48000,96000]){let energy=0,peak=0;for(let i=center-2400;i<center+2400;i++){const s=sample(i);energy+=s*s;peak=Math.max(peak,Math.abs(s));}expect(Math.sqrt(energy/4800)).toBeGreaterThan(.01);expect(peak).toBeLessThan(.99);}
+   const tone=(hz:number)=>{let re=0,im=0;for(let i=24000;i<72000;i++){const s=sample(i),phase=2*Math.PI*hz*i/48000;re+=s*Math.cos(phase);im+=s*Math.sin(phase);}return Math.hypot(re,im);};
+   expect(tone(660)/tone(440)).toBeGreaterThan(2.3);expect(tone(660)/tone(440)).toBeLessThan(3.7);
    for(const source of sources)expect(createHash("sha256").update(await fs.readFile(files[source.id])).digest("hex")).toBe(source.sha256);
   }finally{await fs.rm(folder,{recursive:true,force:true});}
  },120000);

@@ -6,11 +6,16 @@ import type { ProducerExtras, PlaybackGrant, KnowledgeSource, KnowledgeMatch } f
 import type {AiUploadState} from "./studio-ai-upload";
 import type {CloudTranscriptState} from "./studio-ai-transcript";
 import type {LocalPlanReview,LocalPlanAuthorization,LocalPlanReceipt,CheckpointPage} from "./studio-ai-v26-types";
-import type {ReelRequest,ReelPlan,ReelReceipt} from "./studio-ai-reel-types";
+import type {ReelRankChoice} from "./studio-ai-reel-ranking";
+import type {ReelRequest,ReelPlan,ReelReceipt,ReelBatch} from "./studio-ai-reel-types";
+import type {StudioPolicyState} from "./studio-ai-policy";
 export type StudioAiMessage = { role: "user" | "assistant"; text: string; producer?: ProducerExtras; turnId?:string };
 export type StudioAiSnapshot = {
   signedIn: boolean;
+  localModelPending?:boolean;
   available: boolean;
+  mediaAvailable?:boolean;
+  policyState?:StudioPolicyState;
   messages: StudioAiMessage[];
   conversationId?: string;
   recent: string[];
@@ -56,7 +61,11 @@ export type StudioAiSnapshot = {
   localReceipt?:LocalPlanReceipt;
   checkpoints?:CheckpointPage;
   reelPlan?:ReelPlan;
+  reelBatch?:ReelBatch;
+  reelRankPending?:boolean;
+  reelRanking?:{episodeId:string;identity:string;eligibleCount:number;sampledCount:number;choices:ReelRankChoice[]};
   reelReceipt?:ReelReceipt;
+  reelReceipts?:ReelReceipt[];
   reelProgress?:{phase:"preparing"|"rendering"|"validating";progress:number};
 };
 export type StudioAiCommand =
@@ -75,6 +84,9 @@ export type StudioAiCommand =
   | {type:"turn-details";turnId:string}
   | {type:"transcript-page";parentId:string;cursor?:number}
   | {type:"editing-contract"}
+  | {type:"local-model-start";episodeId:string;expectedIdentity:string;question:string;range?:{startMs:number;endMs:number}}
+  | {type:"local-model-poll"}
+  | {type:"local-model-discard"}
   | {type:"local-plan-prepare";episodeId:string;expectedIdentity:string;operations:unknown;allowQuantization:boolean}
   | {type:"local-plan-approve";id:string;hash:string}
   | {type:"local-plan-confirm-save";hash:string}
@@ -82,8 +94,14 @@ export type StudioAiCommand =
   | {type:"checkpoints";jobId:string;cursor?:string}
   | {type:"reel-prepare";request:ReelRequest}
   | {type:"reel-render";id:string;hash:string}
+  | {type:"reel-rank-start";episodeId:string;expectedIdentity:string;goal:string;targetMs:number}
+  | {type:"reel-rank-poll"}
+  | {type:"reel-rank-discard"}
+  | {type:"reel-batch-prepare";requests:ReelRequest[]}
+  | {type:"reel-batch-render";id:string;hash:string}
   | {type:"reel-cancel"}
   | {type:"reel-open";id:string}
+  | {type:"reel-history";episodeId:string}
   | {type:"upload-choose"}
   | {type:"upload-begin";resumeId?:string}
   | {type:"upload-next"}

@@ -160,6 +160,7 @@ describe("diagnostics bundle", () => {
     const full = await createDiagnosticsBundle(request);
     expect(full.files).toContain(path.join(full.folderPath, "bundle-manifest.json")); expect(full.files).toContain(path.join(full.folderPath, "README.txt"));
     expect(JSON.parse(await fs.readFile(path.join(full.folderPath, "bundle-manifest.json"), "utf8")).includedMedia).toBe(false);
-  });
+    // Real 24 MiB log/ZIP boundary fixture; allow slow hosted Windows filesystem IO.
+  }, 30000);
 
 });

@@ -31,6 +31,33 @@ jobs:
       - run: npm run verify
       - run: npm run build
       - run: npm run verify:media-runtime
+      - name: Package an unpublished Windows acceptance build
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'feature/studio-sprint27-intelligent-editing'
+        run: npx electron-builder --win --dir --publish never
+      - name: Verify public bootstrap and label the acceptance build
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'feature/studio-sprint27-intelligent-editing'
+        shell: pwsh
+        run: |
+          $bootstrap = Get-Content release/win-unpacked/resources/collaboration-remote.json -Raw | ConvertFrom-Json -AsHashtable
+          if ($bootstrap.Count -ne 2 -or $bootstrap.apiUrl -cne "https://whataboutit-collab.whataboutit-collab.workers.dev" -or $bootstrap.personId -cne "morgan-owner") {
+            throw "The acceptance build must contain only approved public collaboration defaults."
+          }
+          @"
+          Unpublished Windows acceptance build, not an installer or a production update.
+          Source head: ${{ github.event.pull_request.head.sha }}
+          Tested merge commit: ${{ github.sha }}
+          Run only in a disposable Windows test profile or VM with a separate copy of an episode.
+          Do not install over the production app or use the production recording directory.
+          No stable GitHub release or updater manifest is published by this workflow.
+          "@ | Set-Content -Encoding utf8 release/win-unpacked/PREVIEW-README.txt
+      - name: Upload the verified Windows acceptance build
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.ref == 'feature/studio-sprint27-intelligent-editing'
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-windows-acceptance-${{ github.event.pull_request.head.sha }}
+          path: app/release/win-unpacked/
+          if-no-files-found: error
+          retention-days: 3
 
   verify-cloudflare-collaboration:
     runs-on: ubuntu-latest

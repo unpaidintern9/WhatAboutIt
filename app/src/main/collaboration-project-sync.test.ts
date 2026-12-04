@@ -15,6 +15,7 @@ vi.mock("electron", () => ({
 vi.mock("./review-proxy-store", () => ({ prepareEpisodeReviewProxies: vi.fn(async () => undefined) }));
 
 import { configureEpisodesRoot } from "./config-service";
+import { flushLogs } from "./logger";
 import { markProjectMaterialized, publishEpisodeToCloud, pushProjectChanges } from "./collaboration-project-sync";
 
 describe("episode cloud publishing", () => {
@@ -61,6 +62,9 @@ describe("episode cloud publishing", () => {
   });
 
   afterEach(async () => {
+    // Logging deliberately buffers disk writes. Drain its timer and pending append
+    // before removing this test-owned Windows userData/logs directory.
+    await flushLogs();
     configureEpisodesRoot(undefined);
     electron.fetch.mockReset();
     await fs.rm(root, { recursive: true, force: true });

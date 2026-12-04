@@ -4,13 +4,15 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import {dialog,type WebContents,BrowserWindow} from "electron";
+import {buildLocalModelContext,parseLocalModelSuggestion,type LocalModelContext} from "../shared/studio-ai-model-suggestions";
 import {getEpisodesRoot} from "./config-service";
 import {mediaWorkStatus} from "./media-work-scheduler";
 import {withLocalProjectSave} from "./local-project-save";
 import type {ReviewMediaInventory,ReviewMediaAsset} from "../shared/review-media";
 import type {TimelineDraft} from "../shared/timeline";
 import type {StudioAsset,StudioDraft,LocalPlanReview,LocalPlanAuthorization,LocalPlanReceipt} from "../shared/studio-ai-v26-types";
-import {draftIdentity,stableJson,makeStudioPlan,applyStudioPlan,LOCAL26_CAPABILITIES,validateDraft} from "../shared/studio-ai-v26";
+import {draftIdentity,stableJson,makeStudioPlan,applyStudioPlan,LOCAL26_CAPABILITIES,validateDraft,canonicalPlanJson,localUndoReference} from "../shared/studio-ai-v26";
+import {validateStudioExecutorPlan,validateStudioExecutionReceipt} from "../shared/vendor/studio-sprint27/studio-editing-contract.mjs";
 const sha=(s:string)=>createHash("sha256").update(s).digest("hex");
 const safeId=(v:unknown):v is string=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,180}$/.test(v);
 const identity=(s:{size:number;mtimeMs:number;ctimeMs:number;ino:number;dev:number})=>[s.size,s.mtimeMs,s.ctimeMs,s.ino,s.dev].join(":");
@@ -63,6 +65,10 @@ export async function hashAsset(folder:string,asset:ReviewMediaAsset,offset:numb
  }finally{await handle.close();}
 }
 type Pending={review:LocalPlanReview;expected:string;allowQuantization:boolean};
+function validateCanonical(plan:LocalPlanReview["plan"],draft:StudioDraft,timing:LocalPlanReview["timing"],allowQuantization:boolean){
+ const check=validateStudioExecutorPlan(plan,draft,{profile:"studio-v26",quantization_reviewed:allowQuantization});
+ if(check.execution_authorized!==false||stableJson(check.timing)!==stableJson(timing)||stableJson(check.effective_production)!==stableJson(plan.effective_production))throw Error("Local plan differs from the canonical executor profile.");
+}
 export class LocalStudio26Session {
  private pending?:Pending;
  private approved?:LocalPlanAuthorization;
@@ -95,12 +101,29 @@ export class LocalStudio26Session {
  private checkCoverage(media:ReviewMediaInventory,plan:LocalPlanReview["plan"]){
   for(const op of plan.operations){if(op.kind!=="camera")continue;const a=media.cameras.find(x=>x.id===op.asset_id);if(!a?.durationMs||op.end_ticks>a.durationMs*90)throw new Error("Selected camera does not cover the full requested interval.");}
  }
+ async modelContext(episodeId:string,expected:string,question:string,range?:{startMs:number;endMs:number}){
+  const {draft,before}=await this.attest(episodeId,expected);
+  const context=buildLocalModelContext(before,draft,question,randomUUID(),range);
+  const win=BrowserWindow.fromWebContents(this.contents);
+  if(!win||win.isDestroyed())throw Error("Studio window unavailable.");
+  const answer=await dialog.showMessageBox(win,{type:"question",title:"Share selected context with Studio AI",message:"Send this exact text and track metadata to the shared AI?",detail:"The service saves the conversation. Historical recall is excluded by default. No source files, paths or hashes are sent. This does not approve any edit or render.\n\n"+context.prompt,buttons:["Cancel","Send for suggestion"],defaultId:0,cancelId:0,noLink:true});
+  if(answer.response!==1)throw Error("Context sharing cancelled.");
+  const fresh=await this.attest(episodeId,expected);
+  if(fresh.draft.source_revision!==draft.source_revision)throw Error("Sources changed before sharing. Prepare again.");
+  return {context,sourceRevision:draft.source_revision};
+ }
+ async prepareModelResult(episodeId:string,expected:string,sourceRevision:string,context:LocalModelContext,response:string,owner:string){
+  const ops=parseLocalModelSuggestion(response,context);
+  await this.prepare(episodeId,expected,ops,false,owner);
+  if(this.pending?.review.draft.source_revision!==sourceRevision){this.clear();throw Error("Local source changed while the assistant was reasoning.");}
+ }
  async prepare(episodeId:string,expected:string,operations:unknown,allowQuantization:boolean,owner:string){
   this.clear();
   const {draft,before,media}=await this.attest(episodeId,expected);
   const result=makeStudioPlan(draft,operations,allowQuantization);
+  validateCanonical(result.plan,draft,result.timing,allowQuantization);
   this.checkCoverage(media,result.plan);applyStudioPlan(before,draft,result.plan,allowQuantization);
-  const review:LocalPlanReview={id:randomUUID(),plan_hash:sha(stableJson(result.plan)),draft,plan:result.plan,timing:result.timing,execution_authorized:false,expires_at:Date.now()+15*60*1000,owner_scope:owner};
+  const review:LocalPlanReview={id:randomUUID(),plan_hash:sha(canonicalPlanJson(result.plan)),draft,plan:result.plan,timing:result.timing,execution_authorized:false,expires_at:Date.now()+15*60*1000,owner_scope:owner};
   this.pending={review,expected,allowQuantization};
  }
  async approve(id:string,hash:string,owner:string){
@@ -115,7 +138,8 @@ export class LocalStudio26Session {
   const {draft,before,media}=await this.attest(p.review.draft.episode_id,p.expected);
   if(p.review.expires_at<=Date.now()||draft.source_revision!==p.review.draft.source_revision||draft.draft_revision!==p.review.draft.draft_revision||stableJson(draft.assets)!==stableJson(p.review.draft.assets))throw new Error("Original hashes or draft changed after review.");
   const normalized=makeStudioPlan(draft,p.review.plan.operations,p.allowQuantization);
-  if(sha(stableJson(normalized.plan))!==hash)throw new Error("Normalized proposal no longer matches approved hash.");
+  validateCanonical(normalized.plan,draft,normalized.timing,p.allowQuantization);
+  if(sha(canonicalPlanJson(normalized.plan))!==hash)throw new Error("Normalized proposal no longer matches approved hash.");
   this.checkCoverage(media,normalized.plan);
   const at=new Date().toISOString(),next=applyStudioPlan(before,draft,normalized.plan,p.allowQuantization,at);
   const undo=next.history.at(-1)?.id;if(!undo)throw new Error("Undo receipt missing.");
@@ -127,10 +151,13 @@ export class LocalStudio26Session {
   const a=this.approved;
   if(!a||a.review.plan_hash!==hash||a.review.owner_scope!==owner)throw new Error("No matching approved local draft handoff.");
   idle(this.signal);
-  const root=await episodeRoot(a.review.draft.episode_id),saved=await readSaved(root,a.review.draft.episode_id,a.after_identity);
+  const {draft:checked,before:saved}=await this.attest(a.review.draft.episode_id,a.after_identity);
+  if(checked.source_revision!==a.review.draft.source_revision||stableJson(checked.assets)!==stableJson(a.review.draft.assets))throw Error("Original sources changed after approval; saved receipt withheld.");
   if(saved.version!==Number(a.review.draft.draft_revision)+1)throw new Error("Saved revision differs from the approved plan.");
   idle(this.signal);
-  this.receipt={plan_hash:hash,episode_id:a.review.draft.episode_id,source_revision:a.review.draft.source_revision,before_revision:a.review.draft.draft_revision,after_revision:String(saved.version),applied_operations:a.review.plan.operations,asset_hash_checks:a.review.draft.assets.map(x=>({asset_id:x.asset_id,sha256:x.sha256,verified:true})),undo_reference:a.undo_reference,timing:a.review.timing,quality_status:"EDITORIAL_REVIEW_REQUIRED",executor:"local-studio",owner_approved:false,save_status:"SAVED"};
-  this.approved=undefined;
+  const receipt:LocalPlanReceipt={plan_hash:hash,episode_id:a.review.draft.episode_id,source_revision:a.review.draft.source_revision,before_revision:a.review.draft.draft_revision,after_revision:String(saved.version),applied_operations:a.review.plan.operations,asset_hash_checks:a.review.draft.assets.map(x=>({asset_id:x.asset_id,sha256:x.sha256,verified:true})),undo_reference:localUndoReference(a.undo_reference),timing:a.review.timing,quality_status:"EDITORIAL_REVIEW_REQUIRED",executor:"local-studio",owner_approved:false,save_status:"SAVED"};
+  const canonical=await validateStudioExecutionReceipt(receipt,a.review);
+  if(canonical.persistence_verified_by_client!==true||canonical.cloud_execution_authorized!==false)throw Error("Canonical saved receipt verification failed.");
+  idle(this.signal);this.receipt=receipt;this.approved=undefined;
  }
 }
