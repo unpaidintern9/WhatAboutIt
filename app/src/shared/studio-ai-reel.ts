@@ -4,6 +4,7 @@ export const REEL_MAX_MS=120000;
 const id=(v:unknown):v is string=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,180}$/.test(v);
 export function validateReelRequest(value:ReelRequest,durationMs:number){
  if(!value||typeof value!=="object"||!id(value.episodeId)||typeof value.expectedIdentity!=="string"||value.expectedIdentity.length>16*1024*1024||value.syncConfirmed!==true||typeof value.captions!=="boolean"||!["auto","speaker-a","speaker-b","stack","wide"].includes(value.mode)||![value.startMs,value.endMs].every(v=>Number.isSafeInteger(v)&&v>=0&&v%100===0)||value.endMs>durationMs||value.endMs-value.startMs<2000||value.endMs-value.startMs>REEL_MAX_MS)throw Error("Choose a confirmed synchronized 2–120s source interval on 100ms boundaries.");
+ if(value.priorReelId!==undefined&&!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(value.priorReelId))throw Error("Invalid prior reel reference.");
  const ids=[value.cameraA,value.cameraB,value.micA,value.micB,...(value.wideCamera?[value.wideCamera]:[])];
  if(ids.some(x=>!id(x))||new Set(ids).size!==ids.length||value.mode==="wide"&&!value.wideCamera)throw Error("Select distinct confirmed cameras and microphones; wide requires its own camera.");
  return ids;
@@ -70,6 +71,49 @@ export function reelCaptionCandidates(cues:TimelineCaptionCue[],durationMs:numbe
  const selected:typeof candidates=[];
  for(const c of candidates){if(!selected.some(s=>c.startMs<s.endMs&&s.startMs<c.endMs))selected.push(c);if(selected.length===8)break;}
  return selected;
+}
+/** A portrait reel uses source-clock intervals. Never silently restore already removed program sections. */
+export function reelRangeAvailable(ranges:{startMs:number;endMs:number}[],startMs:number,endMs:number){
+ if(!Number.isSafeInteger(startMs)||!Number.isSafeInteger(endMs)||startMs<0||endMs<=startMs)return false;
+ let cursor=startMs;
+ for(const r of [...ranges].sort((a,b)=>a.startMs-b.startMs)){if(r.endMs<=cursor)continue;if(r.startMs>cursor)break;cursor=Math.max(cursor,r.endMs);if(cursor>=endMs)return true;}
+ return false;
+}
+/** Literal transcript context windows, not semantic/humor ranking. Use whole cues, no filler. */
+export function reelContextCandidates(cues:TimelineCaptionCue[],durationMs:number,query:string,targetMs:number){
+ const needle=query.trim().toLowerCase();
+ if(!needle||needle.length>160||!Number.isSafeInteger(targetMs)||targetMs<2000||targetMs>REEL_MAX_MS)return [];
+ const rows=cues.filter(c=>Number.isSafeInteger(c.startMs)&&Number.isSafeInteger(c.endMs)&&c.startMs>=0&&c.endMs>c.startMs&&c.endMs<=durationMs&&typeof c.text==="string"&&c.text.trim()&&c.text.length<=160).sort((a,b)=>a.startMs-b.startMs||a.endMs-b.endMs);
+ const min=Math.max(2000,Math.floor(targetMs*.65)),max=Math.min(REEL_MAX_MS,Math.ceil(targetMs*1.3)),options:{startMs:number;endMs:number;text:string;exact:boolean;distance:number}[]=[];
+ for(let i=0;i<rows.length;i++){
+  const first=rows[i],parts:string[]=[];let lastEnd=first.startMs,best:typeof options[number]|undefined;
+  for(let j=i;j<Math.min(i+40,rows.length);j++){
+   const c=rows[j];if(c.startMs<lastEnd||c.startMs-lastEnd>1500||c.endMs-first.startMs>max)break;
+   parts.push(c.text);lastEnd=c.endMs;
+   const text=parts.join(" "),startMs=Math.floor(first.startMs/100)*100,endMs=Math.ceil(lastEnd/100)*100,length=endMs-startMs;
+   if(text.length>600||endMs>durationMs||length>max)break;
+   if(length<min||!text.toLowerCase().includes(needle))continue;
+   const candidate={startMs,endMs,text,exact:text.trim().toLowerCase()===needle,distance:Math.abs(length-targetMs)};
+   if(!best||candidate.distance<best.distance)best=candidate;
+  }
+  if(best)options.push(best);
+ }
+ const selected:typeof options=[];
+ for(const c of options.sort((a,b)=>Number(b.exact)-Number(a.exact)||a.distance-b.distance||a.startMs-b.startMs)){if(!selected.some(s=>c.startMs<s.endMs&&s.startMs<c.endMs))selected.push(c);if(selected.length===8)break;}
+ return selected;
+}
+export function reviseReelSelection(request:string,source:NonNullable<import("./studio-ai-reel-types").ReelReceipt["revisionSource"]>){
+ const q=request.trim().toLowerCase().replace(/[.!?]+$/,"");
+ let endMs=source.endMs,mode=source.mode,captions=source.captions;
+ const duration=/^(?:make (?:it|this)(?: exactly)?|shorten (?:it|this) to) (\d{1,3})(?:\s*[-–]?\s*)(?:seconds?|secs?|s)$/.exec(q);
+ if(duration){const n=Number(duration[1])*1000;if(n<2000||n>source.endMs-source.startMs)throw Error("Select a shorter duration of at least two seconds within this reel.");endMs=source.startMs+n;}
+ else if(/^(?:make (?:it|this) shorter|shorten (?:it|this))$/.test(q)){endMs=source.startMs+Math.max(2000,Math.floor((source.endMs-source.startMs)*.8/100)*100);if(endMs>=source.endMs)throw Error("This reel is already at the minimum duration.");}
+ else if(/^(?:show both(?: of us)?(?: more)?|use (?:the )?stacked layout)$/.test(q))mode="stack";
+ else if(/^(?:show (?:the )?wide camera|use (?:the )?wide camera)$/.test(q)){if(!source.wideCamera)throw Error("This reel has no confirmed independent wide camera.");mode="wide";}
+ else if(/^(?:remove|hide|turn off) (?:the )?captions$/.test(q))captions=false;
+ else if(/^(?:add|show|turn on) (?:the )?captions$/.test(q))captions=true;
+ else if(!/^(?:make (?:me )?another version|create another version)$/.test(q))throw Error("Try ‘make it 10 seconds’, ‘show both of us’, ‘use the wide camera’, ‘remove captions’ or ‘make another version’.");
+ return {...source,endMs,mode,captions};
 }
 function checkedTreatment(s:ReelSource){
  if(s.gain!==undefined&&(s.kind!=="audio"||!Number.isFinite(s.gain)||s.gain<.5||s.gain>2))throw Error("Saved microphone gain is outside the supported reel range (0.5–2).");

@@ -6,8 +6,9 @@ import {createHash,randomUUID} from "node:crypto";
 import {BrowserWindow,dialog,shell,type WebContents} from "electron";
 import type {ReviewMediaInventory} from "../shared/review-media";
 import type {ReelRequest,ReelSource,ReelPlan,ReelReceipt} from "../shared/studio-ai-reel-types";
-import {validateReelRequest,validateReelCoverage,rmsWindows,planReelShots,reelCaptions,reelAss,reelRenderArgs} from "../shared/studio-ai-reel";
+import {validateReelRequest,validateReelCoverage,rmsWindows,planReelShots,reelCaptions,reelAss,reelRenderArgs,reelRangeAvailable} from "../shared/studio-ai-reel";
 import {stableJson} from "../shared/studio-ai-v26";
+import {getTimelineKeepRanges} from "../shared/timeline";
 import {captionEditorialReview} from "../shared/vendor/studio-sprint27/production-captions.mjs";
 import {episodeRoot,readSaved,hashAsset,safeFile,child,idle} from "./studio-ai-local-v26";
 import {requireMediaTools,runFfmpeg,runFfprobe,runFfmpegWithProgress,type MediaTools} from "./ffmpeg-tools";
@@ -58,6 +59,7 @@ export class StudioReelSession{
   if(path.relative(root,await fs.realpath(media.episodeFolder))!=="")throw Error("Review source folder changed.");
   try{await fs.lstat(path.join(root,"Session","imported-media.json"));throw Error("Imported or converted originals need verified clock mapping first.");}catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e;}
   const draft=await readSaved(root,request.episodeId,request.expectedIdentity);
+  if(!reelRangeAvailable(getTimelineKeepRanges(draft),request.startMs,request.endMs))throw Error("This range crosses a removed section of the episode. Select a continuous retained range in Review.");
   const ids=validateReelRequest(request,draft.durationMs),catalog=[...media.cameras,...media.audio],sources:ReelSource[]=[],files:Record<string,string>={};
   for(const id of ids){
    const a=catalog.find(x=>x.id===id),tracks=draft.tracks.filter(x=>x.sourceAssetId===id&&x.includedInProgram);
@@ -86,6 +88,7 @@ export class StudioReelSession{
   if(this.controller)throw Error("Reel processing already active.");
   this.pending=undefined;await this.work("preparing",async signal=>{
    const bound=await this.bind(request,signal),tools=await requireMediaTools(),duration=request.endMs-request.startMs;
+   if(request.priorReelId){const prior=this.outputs.get(request.priorReelId),s=prior?.receipt.revisionSource;if(!prior||prior.owner!==owner||prior.receipt.episodeId!==request.episodeId||!s||s.draftVersion!==bound.draft.version||s.sourceRevision!==bound.revision||s.cameraA!==request.cameraA||s.cameraB!==request.cameraB||s.micA!==request.micA||s.micB!==request.micB||s.wideCamera!==request.wideCamera)throw Error("The previous reel or its exact source revision is no longer current. Prepare a new independent reel.");const verified=await hashReelFile(await safeFile(prior.root,prior.file),signal);if(verified.sha256!==prior.receipt.sha256||verified.bytes!==prior.receipt.bytes)throw Error("The previous reel artifact changed.");}
    const tmp=await fs.mkdtemp(path.join(os.tmpdir(),"wai-reel-analysis-"));
    try{
     const a=await this.levels(bound,request.micA,request.startMs,duration,tmp,tools,signal);
@@ -94,7 +97,7 @@ export class StudioReelSession{
     if(request.captions&&!captions.length)throw Error("No saved captions cover this source interval. Transcribe or review captions first, or explicitly turn captions off.");
     const {episodeId,startMs,endMs,cameraA,cameraB,micA,micB,wideCamera,mode}=request;
     const captionReview=captionEditorialReview([],captions.map(c=>({start_ticks:c.startMs*90,end_ticks:c.endMs*90,text:c.text})));
-    const body:Omit<ReelPlan,"planHash"|"expiresAt">={id:randomUUID(),episodeId,draftVersion:bound.draft.version,sourceRevision:bound.revision,startMs,endMs,cameraA,cameraB,micA,micB,wideCamera,mode,sourceChecks:bound.sources,shots,captions,captionReview,captionTiming:"centisecond-nearest",audio:"continuous-two-microphone-mix",width:1080,height:1920,fps:30,qualityStatus:"EDITORIAL_REVIEW_REQUIRED"};
+    const body:Omit<ReelPlan,"planHash"|"expiresAt">={id:randomUUID(),episodeId,draftVersion:bound.draft.version,sourceRevision:bound.revision,...(request.priorReelId?{priorReelId:request.priorReelId}:{}),startMs,endMs,cameraA,cameraB,micA,micB,wideCamera,mode,sourceChecks:bound.sources,shots,captions,captionReview,captionTiming:"centisecond-nearest",audio:"continuous-two-microphone-mix",width:1080,height:1920,fps:30,qualityStatus:"EDITORIAL_REVIEW_REQUIRED"};
     idle(signal);await readSaved(bound.root,episodeId,request.expectedIdentity);
     this.pending={plan:{...body,planHash:hash(body),expiresAt:Date.now()+15*60*1000},request:{...request},owner};
    }finally{await fs.rm(tmp,{recursive:true,force:true});}
@@ -125,7 +128,7 @@ export class StudioReelSession{
     const finalBound=await this.bind(request,signal);if(finalBound.revision!==plan.sourceRevision||finalBound.root!==bound.root)throw Error("Source changed during rendering; output held.");
     idle(signal);await safeFile(bound.root,temporary);await fs.rename(temporary,final);await safeFile(bound.root,final);
     const readback=await hashReelFile(final,signal);if(verification.sha256!==readback.sha256||verification.bytes!==readback.bytes)throw Error("Final reel readback mismatch.");
-    const receipt:ReelReceipt={id:plan.id,episodeId:plan.episodeId,planHash,sha256:readback.sha256,bytes:readback.bytes,width:1080,height:1920,fps:30,durationMs:plan.endMs-plan.startMs,playbackUrl:mediaFilePlaybackUrl(final),qualityStatus:"EDITORIAL_REVIEW_REQUIRED",technicalStatus:"TECHNICALLY_VERIFIED",ownerApproved:false,audio:plan.audio,shotCount:plan.shots.length,captionCount:plan.captions.length};
+    const receipt:ReelReceipt={id:plan.id,episodeId:plan.episodeId,planHash,sha256:readback.sha256,bytes:readback.bytes,width:1080,height:1920,fps:30,durationMs:plan.endMs-plan.startMs,playbackUrl:mediaFilePlaybackUrl(final),qualityStatus:"EDITORIAL_REVIEW_REQUIRED",technicalStatus:"TECHNICALLY_VERIFIED",ownerApproved:false,audio:plan.audio,shotCount:plan.shots.length,captionCount:plan.captions.length,revisionSource:{draftVersion:plan.draftVersion,sourceRevision:plan.sourceRevision,startMs:plan.startMs,endMs:plan.endMs,cameraA:plan.cameraA,cameraB:plan.cameraB,micA:plan.micA,micB:plan.micB,wideCamera:plan.wideCamera,mode:plan.mode,captions:request.captions},...(plan.priorReelId?{priorReelId:plan.priorReelId}:{})};
     await fs.writeFile(path.join(folder,"reel-receipt.json"),JSON.stringify({plan,receipt:{...receipt,playbackUrl:undefined}},null,2),{encoding:"utf8",flag:"wx"});
     await readSaved(bound.root,plan.episodeId,request.expectedIdentity);idle(signal);
     if(this.pending!==pending||this.inventory()?.episodeId!==plan.episodeId)throw Error("Reel approval or Review episode changed before publication.");
