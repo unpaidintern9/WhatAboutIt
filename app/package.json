@@ -12,7 +12,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "npm run clean && npm run build:main && npm run build:renderer",
-    "build:main": "tsc -p tsconfig.main.json",
+    "build:main": "tsc -p tsconfig.main.json && node scripts/verify-studio-contract.mjs --copy",
     "build:renderer": "vite build",
     "clean": "node scripts/clean.mjs",
     "electron": "electron .",
@@ -28,7 +28,8 @@
     "validate:docs": "node scripts/validate-docs.mjs",
     "validate:architecture": "node scripts/validate-architecture.mjs",
     "validate:accessibility": "node scripts/validate-accessibility.mjs",
-    "verify": "npm run lint && npm run typecheck && npm run test && npm run validate:json && npm run validate:themes && npm run validate:plugins && npm run validate:docs && npm run validate:architecture && npm run validate:accessibility",
+    "validate:studio-contract": "node scripts/verify-studio-contract.mjs",
+    "verify": "npm run validate:studio-contract && npm run lint && npm run typecheck && npm run test && npm run validate:json && npm run validate:themes && npm run validate:plugins && npm run validate:docs && npm run validate:architecture && npm run validate:accessibility",
     "package": "npm run build && electron-builder --dir",
     "package:win": "npm run build && electron-builder --win --dir",
     "installer:win": "npm run build && electron-builder --win nsis",

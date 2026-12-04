@@ -8,6 +8,7 @@ import type {ReviewMediaInventory} from "../shared/review-media";
 import type {ReelRequest,ReelSource,ReelPlan,ReelReceipt} from "../shared/studio-ai-reel-types";
 import {validateReelRequest,validateReelCoverage,rmsWindows,planReelShots,reelCaptions,reelAss,reelRenderArgs} from "../shared/studio-ai-reel";
 import {stableJson} from "../shared/studio-ai-v26";
+import {captionEditorialReview} from "../shared/vendor/studio-sprint27/production-captions.mjs";
 import {episodeRoot,readSaved,hashAsset,safeFile,child,idle} from "./studio-ai-local-v26";
 import {requireMediaTools,runFfmpeg,runFfprobe,runFfmpegWithProgress,type MediaTools} from "./ffmpeg-tools";
 import {mediaFilePlaybackUrl} from "./review-media-store";
@@ -92,7 +93,8 @@ export class StudioReelSession{
     const shots=planReelShots(request,a,b),captions=request.captions?reelCaptions(bound.draft.captions,request.startMs,request.endMs):[];
     if(request.captions&&!captions.length)throw Error("No saved captions cover this source interval. Transcribe or review captions first, or explicitly turn captions off.");
     const {episodeId,startMs,endMs,cameraA,cameraB,micA,micB,wideCamera,mode}=request;
-    const body:Omit<ReelPlan,"planHash"|"expiresAt">={id:randomUUID(),episodeId,draftVersion:bound.draft.version,sourceRevision:bound.revision,startMs,endMs,cameraA,cameraB,micA,micB,wideCamera,mode,sourceChecks:bound.sources,shots,captions,captionTiming:"centisecond-nearest",audio:"continuous-two-microphone-mix",width:1080,height:1920,fps:30,qualityStatus:"EDITORIAL_REVIEW_REQUIRED"};
+    const captionReview=captionEditorialReview([],captions.map(c=>({start_ticks:c.startMs*90,end_ticks:c.endMs*90,text:c.text})));
+    const body:Omit<ReelPlan,"planHash"|"expiresAt">={id:randomUUID(),episodeId,draftVersion:bound.draft.version,sourceRevision:bound.revision,startMs,endMs,cameraA,cameraB,micA,micB,wideCamera,mode,sourceChecks:bound.sources,shots,captions,captionReview,captionTiming:"centisecond-nearest",audio:"continuous-two-microphone-mix",width:1080,height:1920,fps:30,qualityStatus:"EDITORIAL_REVIEW_REQUIRED"};
     idle(signal);await readSaved(bound.root,episodeId,request.expectedIdentity);
     this.pending={plan:{...body,planHash:hash(body),expiresAt:Date.now()+15*60*1000},request:{...request},owner};
    }finally{await fs.rm(tmp,{recursive:true,force:true});}

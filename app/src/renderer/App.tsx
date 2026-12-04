@@ -44,7 +44,7 @@ import "./studio-ai.css";
 import { StudioAiAssistant } from "./components/StudioAiAssistant";
 import { applyLocalAiEdit } from "../shared/studio-ai-local-edit";
 import {applyLocalProposal,type LocalProposal} from "../shared/studio-ai-local-planner";
-import {applyStudioPlan,draftIdentity} from "../shared/studio-ai-v26";
+import {applyStudioPlan,draftIdentity,localUndoReference} from "../shared/studio-ai-v26";
 import type {LocalPlanAuthorization,LocalPlanReceipt} from "../shared/studio-ai-v26-types";
 
 type View = "tools" | "home" | "new-episode" | "device-setup" | "recording" | "timeline-review" | "auto-edit-review" | "export" | "hardware-test" | "settings" | "learn" | "practice" | "theme-editor" | "ai-assistant";
@@ -987,7 +987,7 @@ export default function App() {
     usedLocalAuthorizations.current.add(p.id);
     if(usedLocalAuthorizations.current.size>1000){const oldest=usedLocalAuthorizations.current.values().next().value;if(oldest)usedLocalAuthorizations.current.delete(oldest);}
     queueTimelineDraftChange(next);
-    return {plan_hash:p.plan_hash,episode_id:p.draft.episode_id,source_revision:p.draft.source_revision,before_revision:p.draft.draft_revision,after_revision:String(next.version),applied_operations:p.plan.operations,asset_hash_checks:p.draft.assets.map(x=>({asset_id:x.asset_id,sha256:x.sha256,verified:true})),undo_reference:auth.undo_reference,timing:p.timing,quality_status:"EDITORIAL_REVIEW_REQUIRED",executor:"local-studio",owner_approved:false,save_status:"QUEUED"};
+    return {plan_hash:p.plan_hash,episode_id:p.draft.episode_id,source_revision:p.draft.source_revision,before_revision:p.draft.draft_revision,after_revision:String(next.version),applied_operations:p.plan.operations,asset_hash_checks:p.draft.assets.map(x=>({asset_id:x.asset_id,sha256:x.sha256,verified:true})),undo_reference:localUndoReference(auth.undo_reference),timing:p.timing,quality_status:"EDITORIAL_REVIEW_REQUIRED",executor:"local-studio",owner_approved:false,save_status:"QUEUED"};
   }
 
   function reviewedLocalProposal(proposal:LocalProposal) {
@@ -1919,7 +1919,7 @@ export default function App() {
           onChoose:studio.chooseLocalEpisodeFolder?async()=>{if(recordingService.hasActiveCapture())throw new Error("Finish recording first.");const target=await studio.chooseLocalEpisodeFolder?.();if(target){setEpisodes(await studio.listEpisodes());await openEpisode(target,"ai-assistant");}}:undefined,
           onApply:request=>{if(recordingService.hasActiveCapture()||reviewMediaLoading||!reviewMedia||activeEpisodeRef.current?.id!==request.episodeId)throw new Error("Finish recording or loading the current episode first.");queueTimelineDraftChange(applyLocalAiEdit(timelineDraft,request,reviewMedia));},
           onApplyProposal:applyQuickLocalProposal,onPreviewProposal:studio.renderTrackTreatmentPreview?previewLocalProposal:undefined,
-          saved:timelineSaveState==="saved",saveFailed:timelineSaveState==="failed",onApplyVerified:applyVerifiedLocalAuthorization,
+          saved:timelineSaveState==="saved",saveFailed:timelineSaveState==="failed",onSaveDraft:async()=>{const current=verifiedLocalRef.current;if(!current.draft.episodeId||current.draft.episodeId!==activeEpisodeRef.current?.id||recordingService.hasActiveCapture()||current.loading)throw Error("Open the current completed episode first.");await saveTimelineDraftState(current.draft);},onApplyVerified:applyVerifiedLocalAuthorization,
           onTranscribe:reviewMode?undefined:transcribeActiveEpisodeLocally,onCancel:cancelActiveEpisodeTranscription,onVerify:verifyEpisodeOriginals,onReview:()=>setView("timeline-review")
         }} />}
         {view === "new-episode" && <NewEpisodeView title={title} guestName={guestName} description={description} setTitle={setTitle} setGuestName={setGuestName} setDescription={setDescription} createEpisode={createEpisode} onBack={() => setView("home")} onNext={() => setView("device-setup")} />}
@@ -2054,7 +2054,7 @@ export default function App() {
               onOpen:async id=>{if(id!==activeEpisode.id)throw new Error("Open another episode from the library first.");},
               onApply:request=>{if(recordingService.hasActiveCapture()||reviewMediaLoading||!reviewMedia||activeEpisodeRef.current?.id!==request.episodeId)throw new Error("Finish recording or loading the current episode first.");queueTimelineDraftChange(applyLocalAiEdit(timelineDraft,request,reviewMedia));},
               onApplyProposal:applyQuickLocalProposal,onPreviewProposal:studio.renderTrackTreatmentPreview?previewLocalProposal:undefined,
-          saved:timelineSaveState==="saved",saveFailed:timelineSaveState==="failed",onApplyVerified:applyVerifiedLocalAuthorization,
+          saved:timelineSaveState==="saved",saveFailed:timelineSaveState==="failed",onSaveDraft:async()=>{const current=verifiedLocalRef.current;if(!current.draft.episodeId||current.draft.episodeId!==activeEpisodeRef.current?.id||recordingService.hasActiveCapture()||current.loading)throw Error("Open the current completed episode first.");await saveTimelineDraftState(current.draft);},onApplyVerified:applyVerifiedLocalAuthorization,
           onTranscribe:reviewMode?undefined:transcribeActiveEpisodeLocally,onCancel:cancelActiveEpisodeTranscription,onVerify:verifyEpisodeOriginals,onReview:close
             }} />:undefined}
             onSaveDraft={() => void saveApprovedTimelineDraft()}

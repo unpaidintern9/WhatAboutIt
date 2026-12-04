@@ -5,6 +5,17 @@ import {addCameraDecision,applyTimelineEdit,commitTimelineDraftChange,getActiveC
 import type {StudioDraft,StudioOperation,StudioEditingPlan,TimingReceipt} from "./studio-ai-v26-types";
 import {record,rows,digest,jobId,ticks,string} from "./studio-ai-production";
 export const STUDIO26_SOURCE="f793877606f1dfad1799ce1ab6e16bbde70c77a3";
+export const STUDIO27_CONTRACT_SOURCE="c00fee00c169506ef50c00773182614ab4a6e149";
+/** Canonical receipt hash serialization, separate from the incumbent local draft identity. */
+export function canonicalPlanJson(plan:StudioEditingPlan){
+ return JSON.stringify(plan,(_key,v:unknown)=>v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.entries(v).sort(([a],[b])=>a.localeCompare(b))):v);
+}
+/** Keep the original session-history id for native apply checks, expose a safe opaque receipt id. */
+export function localUndoReference(historyId:string){
+ const ref="undo-"+Array.from(new TextEncoder().encode(historyId),b=>b.toString(16).padStart(2,"0")).join("");
+ if(ref.length>180||!historyId)throw Error("Invalid local undo history reference.");
+ return ref;
+}
 export const LOCAL26_CAPABILITIES=["cut","keep","camera","caption","microphone-gain","brightness"] as const;
 const id=(x:unknown):x is string=>typeof x==="string"&&/^[A-Za-z0-9_-]{1,180}$/.test(x);
 const revision=(x:unknown):x is string=>typeof x==="string"&&/^[A-Za-z0-9_.:@+-]{1,512}$/.test(x);

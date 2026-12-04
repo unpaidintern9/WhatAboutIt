@@ -5,7 +5,7 @@ import path from "node:path";
 import type {WebContents} from "electron";
 import type {ReviewMediaInventory} from "../shared/review-media";
 import {createTimelineDraft} from "../shared/timeline";
-import {applyStudioPlan,draftIdentity} from "../shared/studio-ai-v26";
+import {applyStudioPlan,draftIdentity,localUndoReference} from "../shared/studio-ai-v26";
 import {LocalStudio26Session} from "./studio-ai-local-v26";
 const mocks=vi.hoisted(()=>({root:"",capturing:0,response:1}));
 vi.mock("electron",()=>({dialog:{showMessageBox:async()=>({response:mocks.response})},BrowserWindow:{fromWebContents:()=>({isDestroyed:()=>false})}}));
@@ -34,8 +34,17 @@ describe("Sprint 26 native source and saved-draft attestation",()=>{
   await expect(session.confirmSaved(review.plan_hash,"owner")).rejects.toThrow();
   const next=applyStudioPlan(draft,review.draft,review.plan,false,auth.approved_at);
   await fs.writeFile(path.join(folder,"Session","draft-timeline.json"),JSON.stringify(next));
-  await session.confirmSaved(review.plan_hash,"owner");expect(session.snapshot().localReceipt).toMatchObject({save_status:"SAVED",owner_approved:false,quality_status:"EDITORIAL_REVIEW_REQUIRED"});
+  await session.confirmSaved(review.plan_hash,"owner");expect(session.snapshot().localReceipt).toMatchObject({save_status:"SAVED",owner_approved:false,quality_status:"EDITORIAL_REVIEW_REQUIRED",undo_reference:localUndoReference(auth.undo_reference)});
   expect(await fs.readFile(original,"utf8")).toBe("native fixture bytes");
+ });
+ it("withholds a saved receipt if original bytes changed after native approval",async()=>{
+  await session.prepare("ep",draftIdentity(draft),ops,false,"owner");const r=session.snapshot().localReview!;
+  await session.approve(r.id,r.plan_hash,"owner");const auth=session.snapshot().localAuthorization!;
+  const next=applyStudioPlan(draft,r.draft,r.plan,false,auth.approved_at);
+  await fs.writeFile(path.join(folder,"Session","draft-timeline.json"),JSON.stringify(next));
+  await fs.writeFile(original,"changed after approval");
+  await expect(session.confirmSaved(r.plan_hash,"owner")).rejects.toThrow();
+  expect(session.snapshot().localReceipt).toBeUndefined();
  });
  it("rejects changed original after review",async()=>{
   await session.prepare("ep",draftIdentity(draft),ops,false,"owner");const r=session.snapshot().localReview!;
