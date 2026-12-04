@@ -15,6 +15,7 @@ import type { MediaAccessStatus } from "../shared/media-permissions";
 import type { CloudEpisodeSummary, CollaborationSyncResult, CollaborationTransferProgress, CollaborationUploadSelection } from "../shared/collaboration";
 
 contextBridge.exposeInMainWorld("studio", {
+  aiCommand: (command: import("../shared/studio-ai").StudioAiCommand): Promise<import("../shared/studio-ai").StudioAiSnapshot> => ipcRenderer.invoke("studio-ai:command", command),
   prepareReviewAudio: (episodeId: string, track: import("../shared/timeline").TimelineTrack): Promise<import("../shared/review-media").PreparedReviewAudio> => ipcRenderer.invoke("review-audio:prepare", { episodeId, track }),
   cancelPreparedReviewAudio: () => ipcRenderer.send("review-audio:cancel"),
   checkRecordingDrive: (): Promise<import("../shared/diagnostics").RecordingDriveCheck> => ipcRenderer.invoke("recording:check-drive"),

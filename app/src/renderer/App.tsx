@@ -40,8 +40,10 @@ import "./styles.css";
 import "./workflow.css";
 import "./studio-clean.css";
 import "./studio-brand.css";
+import "./studio-ai.css";
+import { StudioAiAssistant } from "./components/StudioAiAssistant";
 
-type View = "tools" | "home" | "new-episode" | "device-setup" | "recording" | "timeline-review" | "auto-edit-review" | "export" | "hardware-test" | "settings" | "learn" | "practice" | "theme-editor";
+type View = "tools" | "home" | "new-episode" | "device-setup" | "recording" | "timeline-review" | "auto-edit-review" | "export" | "hardware-test" | "settings" | "learn" | "practice" | "theme-editor" | "ai-assistant";
 type TimelineSaveState = "saved" | "saving" | "failed";
 type WorkspaceBridge = Required<Pick<Window["studio"], "getWorkspaceState" | "saveWorkspaceState" | "getDisplays" | "openWorkspacePanel" | "closeWorkspacePanel" | "moveWorkspacePanel" | "applyWorkspaceLayout" | "resetWorkspaceLayout">>;
 type StudioBridge = Window["studio"] & WorkspaceBridge;
@@ -49,7 +51,7 @@ type StudioBridge = Window["studio"] & WorkspaceBridge;
 function getInitialView(): View {
   if (typeof window === "undefined") return "home";
   const requestedView = new URLSearchParams(window.location.search).get("view");
-  const views: View[] = ["tools", "home", "new-episode", "device-setup", "recording", "timeline-review", "auto-edit-review", "export", "hardware-test", "settings", "learn", "practice", "theme-editor"];
+  const views: View[] = ["tools", "home", "new-episode", "device-setup", "recording", "timeline-review", "auto-edit-review", "export", "hardware-test", "settings", "learn", "practice", "theme-editor", "ai-assistant"];
   return views.includes(requestedView as View) ? (requestedView as View) : "home";
 }
 
@@ -1817,6 +1819,7 @@ export default function App() {
         </nav>
 
         <nav className="nav-stack secondary" aria-label="More studio tools">
+          <button data-label="AI Assistant" title="AI Assistant" disabled={recordingService.hasActiveCapture()} aria-current={view === "ai-assistant" ? "page" : undefined} className={view === "ai-assistant" ? "active" : ""} onClick={() => setView("ai-assistant")}><Wand2 size={20} /><span>AI Assistant</span></button>
           <button data-label="Learn" title={effectiveSidebarCollapsed ? "Learn" : undefined} aria-current={view === "learn" ? "page" : undefined} className={view === "learn" ? "active" : ""} onClick={() => setView("learn")}>
             <BookOpen size={20} /> <span>Learn</span>
           </button>
@@ -1869,6 +1872,7 @@ export default function App() {
         )}
         {episodeActionError && <div role="alert" className="studio-notice needs-attention">{episodeActionError}</div>}
         {view === "home" && <HomeView episodes={episodes} cameraReady={selectedCameraReady} microphoneReady={selectedMicrophoneReady} onNewEpisode={() => void startNewEpisode()} onStudioSetup={() => setView("device-setup")} onOpenEpisode={(episode) => void openEpisode(episode)} onDeleteEpisode={(episode) => void deleteEpisode(episode)} deletingEpisodeId={deletingEpisodeId} deletionBlocked={recordingService.hasActiveCapture()} />}
+        {view === "ai-assistant" && <StudioAiAssistant invoke={studio.aiCommand} episode={activeEpisode} />}
         {view === "new-episode" && <NewEpisodeView title={title} guestName={guestName} description={description} setTitle={setTitle} setGuestName={setGuestName} setDescription={setDescription} createEpisode={createEpisode} onBack={() => setView("home")} onNext={() => setView("device-setup")} />}
         {view === "device-setup" && (
           <div className="view-stack">

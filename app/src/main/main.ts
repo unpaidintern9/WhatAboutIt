@@ -1,3 +1,4 @@
+import { installStudioAiIpc, registerStudioAiWindow } from "./studio-ai-service";
 import { withEpisodeLibraryStatus } from "./episode-library-status";
 import { claimStudioInstance } from "./single-instance";
 import { cancelAllReviewProxyWork } from "./review-proxy-store";
@@ -81,7 +82,7 @@ function createWindow() {
     minWidth: 980,
     minHeight: 720,
     title: "What About It Studio",
-    backgroundColor: "#1a1110",
+    backgroundColor: "#190b18",
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -89,6 +90,7 @@ function createWindow() {
       backgroundThrottling: false
     }
   });
+  registerStudioAiWindow(mainWindow.webContents);
   const webContentsId = mainWindow.webContents.id;
   const protectVisibleStudio = (active: boolean) => {
     recordingPowerProtection.setActive(webContentsId, active, "studio");
@@ -535,6 +537,7 @@ app.whenReady().then(async () => {
   ipcMain.handle("app-update:download", () => appUpdateService.downloadUpdate());
   ipcMain.handle("app-update:install", () => appUpdateService.installUpdate());
 
+  installStudioAiIpc();
   configureCollaboration(path.join(__dirname, "collaboration-preload.js"));
   createWindow();
 
