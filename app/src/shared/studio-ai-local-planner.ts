@@ -25,7 +25,7 @@ function resolveTrack(draft:TimelineDraft,media:ReviewMediaInventory,name:string
  });
  return found.length===1?found[0]:undefined;
 }
-const sourceTime=(v:string)=>{const s=v.split(":").map(Number);if(s.some(x=>!Number.isFinite(x)||x<0)||s.length>3||s.length>1&&s.slice(1).some(x=>x>=60))return NaN;return Math.round(s.reduce((n,x)=>n*60+x,0)*1000);};
+const sourceTime=(v:string)=>{const s=v.split(":").map(Number);if(s.some(x=>!Number.isFinite(x)||x<0)||s.length>3||s.length>1&&s.slice(1).some(x=>x>=60))return NaN;const ms=s.reduce((n,x)=>n*60+x,0)*1000,rounded=Math.round(ms);return Number.isSafeInteger(rounded)&&Math.abs(ms-rounded)<1e-6?rounded:NaN;};
 /** Preserve literal quoted captions when separating bounded requests. */
 function splitLocalClauses(text:string){
  const out:string[]=[];let start=0,close="";
@@ -96,7 +96,7 @@ export function planLocalRequest(request:string,draft:TimelineDraft,media:Review
   if(camera){const time=sourceTime(camera[2]);if(track.kind!=="camera"||!track.includedInProgram||!Number.isSafeInteger(time)||time<0||time>=draft.durationMs)return error("Choose an available camera and source time inside the episode.");actions.push({...base,kind:"camera",timestampMs:time});labels.push("Switch to "+track.label+" at "+clock(time));}
   else if(gain||turn){
    const amount=gain?(gain[3]==="%"?Number(gain[2]):Number(gain[2])*100):track.volume*(1+(turn![2].toLowerCase()==="up"?1:-1)*Number(turn![3]??10)/100);
-   if(!Number.isFinite(amount)||amount<50||amount>200||track.muted||draft.keyframes.some(k=>k.trackId===track.id&&k.property==="volume"))return error("Choose a gain between 50% and 200% on an audible microphone without volume automation.");
+   if(!Number.isFinite(amount)||amount<50||amount>200||track.muted||draft.tracks.some(t=>t.solo)||draft.keyframes.some(k=>k.trackId===track.id&&k.property==="volume"))return error("Choose a gain between 50% and 200% on an audible microphone without volume automation.");
    actions.push({...base,kind:"gain",amount:Math.round(amount)});labels.push(track.label+" · volume "+track.volume+"% → "+Math.round(amount)+"% (not noise reduction)");
   }
   else if(brightness){const delta=brightness[3]!==undefined?Number(brightness[3]):10;if(!Number.isFinite(delta)||delta<=0||delta>100)return error("Choose a brightness adjustment from 1 to 100.");const amount=Math.max(-100,Math.min(100,track.brightness+(brightness[1].toLowerCase()==="darken"?-delta:delta)));actions.push({...base,kind:"video",amount});labels.push(track.label+" · brightness "+track.brightness+" → "+amount);}
@@ -122,9 +122,10 @@ export function applyLocalProposal(draft:TimelineDraft,media:ReviewMediaInventor
   }else if(action.kind==="gain"){
    const track=next.tracks.find(t=>t.id===action.trackId&&t.sourceAssetId===action.assetId&&t.kind==="microphone"&&t.includedInProgram&&!t.muted);
    const asset=media.audio.find(a=>a.id===action.assetId&&a.status==="ready"&&a.sourceVersion===action.sourceVersion);
-   if(!track||!asset||!Number.isFinite(action.amount)||action.amount<50||action.amount>200||next.keyframes.some(k=>k.trackId===track.id&&k.property==="volume"))throw Error("Microphone identity, gain or automation changed.");
+   if(!track||!asset||!Number.isFinite(action.amount)||action.amount<50||action.amount>200||next.tracks.some(t=>t.solo)||next.keyframes.some(k=>k.trackId===track.id&&k.property==="volume"))throw Error("Microphone identity, gain or automation changed.");
    next=updateTimelineTrackMix(next,track.id,{volume:action.amount},now);
   }else next=applyLocalAiEdit(next,{...action,draftVersion:next.version},media,now);
  }
+ if(!getTimelineKeepRanges(next).length)throw Error("The proposal removes the entire program.");
  return commitTimelineDraftChange(draft,next,"Apply reviewed local editing proposal",now);
 }

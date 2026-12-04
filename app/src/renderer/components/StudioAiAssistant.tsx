@@ -32,6 +32,7 @@ function MemoryForm({memory,busy,act}:{memory:AiMemorySettings;busy:boolean;act:
 export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Props){
   const [state,setState]=useState<StudioAiSnapshot>();
   const [localMode,setLocalMode]=useState(!!localTools?.episode);
+  const localEpisodeRef=useRef(localTools?.episode?.id);
   const [direction,setDirection]=useState<DirectionIntent>({});
   const [indexable,setIndexable]=useState(true);
   const [resultId,setResultId]=useState<string>();
@@ -58,6 +59,7 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
   const locked=busy||!!state?.pending||runActive||!!state?.approvalPending;
   const waiting=!!state?.pending||runActive;
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
+  useEffect(()=>{const id=localTools?.episode?.id;if(id&&localEpisodeRef.current!==id){setLocalMode(true);setPanel(undefined);}localEpisodeRef.current=id;},[localTools?.episode?.id]);
   useEffect(()=>{if(!invoke)return;let live=true;void invoke({type:"status"}).then(v=>{if(live)setState(v);}).catch(()=>{if(live)setError("AI service unavailable. Local tools remain available.");});return()=>{live=false;};},[invoke]);
   useLayoutEffect(()=>{if(follow.current&&thread.current)thread.current.scrollTop=thread.current.scrollHeight;},[state?.messages.length,state?.plan?.hash,state?.job?.id,state?.execution?.status,state?.editorial]);
   useLayoutEffect(()=>{const el=composer.current;if(el){el.style.height="auto";el.style.height=Math.min(el.scrollHeight,embedded?82:116)+"px";}},[message,embedded]);

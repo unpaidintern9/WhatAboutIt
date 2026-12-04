@@ -84,11 +84,14 @@ export class StudioReelSession{
   const samples=new Int16Array(bytes.length/2);for(let i=0;i<samples.length;i++)samples[i]=bytes.readInt16LE(i*2);
   return rmsWindows(samples,duration);
  }
+ private async checkPrior(request:ReelRequest,bound:Bound,owner:string,signal:AbortSignal){
+  if(request.priorReelId){const prior=this.outputs.get(request.priorReelId),s=prior?.receipt.revisionSource;if(!prior||prior.owner!==owner||prior.receipt.episodeId!==request.episodeId||!s||s.draftVersion!==bound.draft.version||s.sourceRevision!==bound.revision||s.cameraA!==request.cameraA||s.cameraB!==request.cameraB||s.micA!==request.micA||s.micB!==request.micB||s.wideCamera!==request.wideCamera)throw Error("The previous reel or its exact source revision is no longer current. Prepare a new independent reel.");const verified=await hashReelFile(await safeFile(prior.root,prior.file),signal);if(verified.sha256!==prior.receipt.sha256||verified.bytes!==prior.receipt.bytes)throw Error("The previous reel artifact changed.");}
+ }
  async prepare(request:ReelRequest,owner:string){
   if(this.controller)throw Error("Reel processing already active.");
   this.pending=undefined;await this.work("preparing",async signal=>{
    const bound=await this.bind(request,signal),tools=await requireMediaTools(),duration=request.endMs-request.startMs;
-   if(request.priorReelId){const prior=this.outputs.get(request.priorReelId),s=prior?.receipt.revisionSource;if(!prior||prior.owner!==owner||prior.receipt.episodeId!==request.episodeId||!s||s.draftVersion!==bound.draft.version||s.sourceRevision!==bound.revision||s.cameraA!==request.cameraA||s.cameraB!==request.cameraB||s.micA!==request.micA||s.micB!==request.micB||s.wideCamera!==request.wideCamera)throw Error("The previous reel or its exact source revision is no longer current. Prepare a new independent reel.");const verified=await hashReelFile(await safeFile(prior.root,prior.file),signal);if(verified.sha256!==prior.receipt.sha256||verified.bytes!==prior.receipt.bytes)throw Error("The previous reel artifact changed.");}
+   await this.checkPrior(request,bound,owner,signal);
    const tmp=await fs.mkdtemp(path.join(os.tmpdir(),"wai-reel-analysis-"));
    try{
     const a=await this.levels(bound,request.micA,request.startMs,duration,tmp,tools,signal);
@@ -111,6 +114,7 @@ export class StudioReelSession{
    const answer=await dialog.showMessageBox(win,{type:"question",title:"Render reviewed portrait reel",message:"Render this exact 1080 × 1920 reel?",detail:((plan.endMs-plan.startMs)/1000)+" seconds · "+plan.shots.length+" shots · "+plan.captions.length+" captions\n"+plan.shots.map(s=>sec(s.startMs)+"–"+sec(s.endMs)+"s: "+s.layout).join("\n")+"\nSaved track treatments: "+plan.sourceChecks.map(s=>s.id+" "+(s.kind==="audio"?"gain "+(s.gain??1)+"×":"brightness "+(s.brightness??0))).join("; ")+"\nContinuous audio from confirmed microphones. Original files and the episode draft stay unchanged.\nPlan SHA-256: "+planHash,buttons:["Cancel","Render reel"],defaultId:0,cancelId:0,noLink:true});
    if(answer.response!==1)throw Error("Render cancelled. No media changed.");
    const bound=await this.bind(request,signal);
+   await this.checkPrior(request,bound,owner,signal);
    if(plan.expiresAt<=Date.now()||bound.revision!==plan.sourceRevision||bound.draft.version!==plan.draftVersion)throw Error("Source or draft changed after plan review.");
    const tools=await requireMediaTools(),exports=path.join(bound.root,"Exports");
    await fs.mkdir(exports,{recursive:true});const es=await fs.lstat(exports);

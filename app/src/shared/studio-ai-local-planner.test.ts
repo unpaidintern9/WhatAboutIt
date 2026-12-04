@@ -56,6 +56,9 @@ describe("Sprint 29 actual local timeline editing",()=>{
  it("does not fabricate selection, erase whole program or accept stale drafts",()=>{
   expect(planLocalRequest("remove that part",draft,media).proposal).toBeUndefined();
   expect(planLocalRequest("cut 0 to 30",draft,media).proposal).toBeUndefined();
+  expect(planLocalRequest("cut 0.0001 to 1",draft,media).proposal).toBeUndefined();
+  const entire={...draft,captions:[{id:"entire",startMs:0,endMs:30000,text:"all words"}]};
+  expect(planLocalRequest('remove "all words"',entire,media).proposal).toBeUndefined();
   expect(planLocalRequest("cut 1 to 2; delete all originals",draft,media).proposal).toBeUndefined();
   const proposal=planLocalRequest("cut 3 to 5",draft,media).proposal!;
   expect(()=>applyLocalProposal({...draft,version:draft.version+1},media,proposal)).toThrow();
