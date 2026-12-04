@@ -74,6 +74,32 @@ const media: ReviewMediaInventory = {
 };
 
 describe("TimelineReview", () => {
+  it("opens AI inside the inspector slot without replacing playback or changing the draft", () => {
+    const draft=createTimelineDraft({episodeId:"episode-a",deviceDefaults:{cameras:{camera1:"camera-a"},microphones:{morganMic:"mic-a"}},durationMs:30000});
+    const host=document.createElement("div");document.body.appendChild(host);const root=createRoot(host);
+    const onDraftChange=vi.fn();
+    try{
+      act(()=>root.render(<TimelineReview draft={draft} media={media} onDraftChange={onDraftChange} onSaveDraft={vi.fn()} onExport={vi.fn()} onAutoEdit={vi.fn()} renderAiPanel={close=><><textarea aria-label="Chat message"/><button data-review-ai-close onClick={close}>Close</button></>}/>));
+      const video=host.querySelector(".review-player-stage video") as HTMLVideoElement;
+      const inspector=host.querySelector(".edit-track-inspector") as HTMLElement;
+      video.currentTime=12;
+      const trigger=host.querySelector('[aria-label="AI assistant"]') as HTMLButtonElement;
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+      act(()=>trigger.click());
+      expect(host.querySelector(".review-ai-dock")).not.toBeNull();
+      expect(inspector.hidden).toBe(true);
+      expect(host.querySelector(".review-player-stage video")).toBe(video);
+      expect(video.currentTime).toBe(12);
+      const field=host.querySelector('[aria-label="Chat message"]') as HTMLTextAreaElement;
+      act(()=>field.dispatchEvent(new KeyboardEvent("keydown",{key:"s",bubbles:true})));
+      expect(onDraftChange).not.toHaveBeenCalled();
+      act(()=>field.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true})));
+      expect(host.querySelector(".review-ai-dock")).toBeNull();
+      expect(inspector.hidden).toBe(false);
+      expect(document.activeElement).toBe(trigger);
+      expect(host.querySelector(".review-player-stage video")).toBe(video);
+    }finally{act(()=>root.unmount());host.remove();}
+  });
   it("keeps the playhead advancing when starting the microphone mix without a video seek", async () => {
     const draft = createTimelineDraft({ deviceDefaults: { cameras: { camera1: "camera-a" }, microphones: { morganMic: "mic-a" } }, durationMs: 30000 });
     const host = document.createElement("div"); document.body.appendChild(host); const root = createRoot(host);

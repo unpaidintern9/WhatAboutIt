@@ -2007,7 +2007,12 @@ export default function App() {
             loading={reviewMediaLoading}
             saveState={timelineSaveState}
             onDraftChange={queueTimelineDraftChange}
-            onAskAi={activeEpisode&&!recordingService.hasActiveCapture()?()=>setView("ai-assistant"):undefined}
+            renderAiPanel={activeEpisode&&!recordingService.hasActiveCapture()&&timelineDraft.episodeId===activeEpisode.id?close=><StudioAiAssistant key={activeEpisode.id} invoke={studio.aiCommand} episode={activeEpisode} embedded localTools={{
+              episode:activeEpisode,episodes:[activeEpisode],draft:timelineDraft,media:reviewMedia,loading:reviewMediaLoading,disabled:recordingService.hasActiveCapture(),
+              onOpen:async id=>{if(id!==activeEpisode.id)throw new Error("Open another episode from the library first.");},
+              onApply:request=>{if(recordingService.hasActiveCapture()||reviewMediaLoading||!reviewMedia||activeEpisodeRef.current?.id!==request.episodeId)throw new Error("Finish recording or loading the current episode first.");queueTimelineDraftChange(applyLocalAiEdit(timelineDraft,request,reviewMedia));},
+              onTranscribe:reviewMode?undefined:transcribeActiveEpisodeLocally,onCancel:cancelActiveEpisodeTranscription,onVerify:verifyEpisodeOriginals,onReview:close
+            }} />:undefined}
             onSaveDraft={() => void saveApprovedTimelineDraft()}
             onExport={async () => {
               if (!(await saveApprovedTimelineDraft())) return;
