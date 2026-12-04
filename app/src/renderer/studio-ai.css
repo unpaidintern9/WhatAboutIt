@@ -157,3 +157,5 @@ body .studio-shell--review .edit-studio-actions>.review-ai-toggle[aria-expanded=
 .studio-ai-local-chat[aria-label="Verified local editing"]{overflow:auto;min-height:0;gap:8px}
 .studio-ai-local-chat[aria-label="Verified local editing"] code{overflow-wrap:anywhere;font-size:10px}
 .studio-ai-local-chat[aria-label="Verified local editing"] .studio-ai-highlight small{display:block;overflow-wrap:anywhere}
+
+.studio-ai-reels{overflow:auto}.studio-ai-reel-range{display:grid;grid-template-columns:1fr 1fr;gap:8px}.studio-ai-reel-range label{display:grid;min-width:0;font-size:12px;gap:4px}.studio-ai-reel-range input{min-width:0;width:100%}.studio-ai-reel-shot-strip{display:flex;min-height:24px;gap:2px}.studio-ai-reel-shot-strip span{flex-basis:0;min-width:0;overflow:hidden;text-align:center;font-size:10px;align-content:center;background:#49223B;color:#FFF5F7;border-radius:3px}.studio-ai-reels code{overflow-wrap:anywhere;font-size:10px}.studio-ai-reels video{max-height:400px;object-fit:contain}
