@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
 import {
   ArrowLeftToLine,
   ArrowRightToLine,
@@ -88,6 +88,8 @@ interface TimelineReviewProps {
   onExport: () => void;
   onOpenEpisodeFolder?: () => void;
   onAutoEdit: () => void;
+  onAskAi?: () => void;
+  renderAiPanel?: (close: () => void) => ReactNode;
   onImportMedia?: (slot: ReviewMediaImportSlot) => Promise<string>;
   importProgress?: ReviewMediaImportProgress;
   onCancelImport?: (slot: ReviewMediaImportSlot) => Promise<void>;
@@ -152,6 +154,8 @@ export function TimelineReview({
   onExport,
   onOpenEpisodeFolder,
   onAutoEdit,
+  onAskAi,
+  renderAiPanel,
   onImportMedia,
   importProgress,
   onCancelImport,
@@ -193,6 +197,14 @@ export function TimelineReview({
   }, [monitorMaximized]);
   const [inspectorPanel, setInspectorPanel] = useState<"video" | "audio" | "captions" | "media">(() => draft.tracks.find((track) => track.id === draft.selectedTrackId)?.kind === "microphone" ? "audio" : "video");
   const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [aiEpisodeId,setAiEpisodeId]=useState<string>();
+  const aiTrigger=useRef<HTMLButtonElement>(null);
+  const aiPanel=useRef<HTMLElement>(null);
+  const aiVisible=!!renderAiPanel&&!!draft.episodeId&&aiEpisodeId===draft.episodeId;
+  function closeAi(){setAiEpisodeId(undefined);aiTrigger.current?.focus();}
+  function toggleAi(){if(aiVisible)closeAi();else if(renderAiPanel&&draft.episodeId)setAiEpisodeId(draft.episodeId);else onAskAi?.();}
+  useEffect(()=>{if(aiVisible)aiPanel.current?.querySelector<HTMLElement>("[data-review-ai-close]")?.focus();},[aiVisible]);
+  useEffect(()=>{setAiEpisodeId(undefined);},[draft.episodeId]);
   const [advancedEditing, setAdvancedEditing] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [stemMixActive, setStemMixActive] = useState(false);
@@ -801,7 +813,7 @@ export function TimelineReview({
   useEffect(() => {
     function handleEditorKey(event: KeyboardEvent) {
       const target = event.target;
-      if (target instanceof Element && (target.closest('[role="dialog"][aria-modal="true"]') || target.matches("input, select, textarea, [contenteditable='true']"))) return;
+      if (target instanceof Element && (target.closest('.review-ai-dock, [role="dialog"][aria-modal="true"]') || target.matches("input, select, textarea, [contenteditable='true']"))) return;
       if (event.key === "Escape" && target instanceof Element) {
         const menu = target.closest<HTMLDetailsElement>(".review-file-menu[open], .review-workspace-menu[open]");
         if (menu) {
@@ -888,7 +900,7 @@ export function TimelineReview({
   }
 
   return (
-    <section className={`timeline-review edit-studio ${hasPlayableProgram ? "" : "edit-studio--empty"} ${inspectorOpen ? "" : "inspector-hidden"} ${inspectorPanel === "media" || inspectorPanel === "captions" ? "inspector-wide" : ""} ${advancedEditing ? "advanced-editing" : "simple-editing"}`} data-episode-id={draft.episodeId}>
+    <section className={`timeline-review edit-studio ${hasPlayableProgram ? "" : "edit-studio--empty"} ${inspectorOpen || aiVisible ? "" : "inspector-hidden"} ${!aiVisible && (inspectorPanel === "media" || inspectorPanel === "captions") ? "inspector-wide" : ""} ${aiVisible ? "ai-review-open" : ""} ${advancedEditing ? "advanced-editing" : "simple-editing"}`} data-episode-id={draft.episodeId}>
       <header className="edit-studio-bar">
         <div className="edit-studio-title">
           <strong>Episode editor</strong>
@@ -933,12 +945,14 @@ export function TimelineReview({
               <button type="button" className="review-panel-toggle" aria-expanded={inspectorOpen} onClick={(event) => { setInspectorOpen(!inspectorOpen); closeReviewWorkspaceMenu(event.currentTarget); }}>
                 {inspectorOpen ? "Hide panels" : "Show panels"}
               </button>
+              {onAskAi&&!renderAiPanel&&<button type="button" onClick={(event)=>{closeReviewWorkspaceMenu(event.currentTarget);onAskAi();}}><Sparkles size={16}/> Ask AI about this episode</button>}
               <button type="button" aria-pressed={advancedEditing} onClick={(event) => { setAdvancedEditing(!advancedEditing); closeReviewWorkspaceMenu(event.currentTarget); }}>{advancedEditing ? "Simple tools" : "Advanced tools"}</button>
               <button type="button" data-review-advanced onClick={(event) => { onDraftChange(setTimelineEditMode(draft, "manual")); closeReviewWorkspaceMenu(event.currentTarget); }} className={draft.editMode === "manual" ? "selected" : ""}>
                 <MousePointer2 size={16} /> Manual
               </button>
             </div>
           </details>
+          {renderAiPanel&&draft.episodeId&&<button ref={aiTrigger} type="button" className="review-ai-toggle" aria-label="AI assistant" title={aiVisible?"Close episode AI assistant":"Ask AI about this episode"} aria-expanded={aiVisible} aria-controls={aiVisible?"review-ai-dock":undefined} onClick={toggleAi}><Sparkles size={15} aria-hidden="true"/><span>AI</span></button>}
           <button type="button" onClick={onAutoEdit} className={draft.editMode === "auto" ? "selected" : ""}>
             <Sparkles size={16} /> Auto Edit
           </button>
@@ -1208,7 +1222,7 @@ export function TimelineReview({
           </div> : null}
         </div>
 
-        {hasPlayableProgram ? <aside className="edit-track-inspector" aria-label="Review panels" hidden={!inspectorOpen}>
+        {hasPlayableProgram ? <aside className="edit-track-inspector" aria-label="Review panels" hidden={!inspectorOpen||aiVisible}>
           <nav className="review-panel-tabs" aria-label="Review panels">
             {(["video", "audio", "captions", "media"] as const).map((panel) => (
               <button type="button" aria-pressed={inspectorPanel === panel} key={panel} onClick={() => {
@@ -1283,6 +1297,10 @@ export function TimelineReview({
               />
           </section>
         </aside> : null}
+        {aiVisible&&<aside id="review-ai-dock" ref={aiPanel} className="review-ai-dock" aria-label="Episode AI assistant" onKeyDown={event=>{if(event.key==="Escape"){event.preventDefault();event.stopPropagation();closeAi();}}}>
+          <div className="review-ai-dock-title"><span><Sparkles size={15} aria-hidden="true"/> Episode AI</span><button data-review-ai-close type="button" aria-label="Close AI assistant" title="Close AI (Esc)" onClick={closeAi}>×</button></div>
+          {renderAiPanel?.(closeAi)}
+        </aside>}
       </section>
 
       {!hasPlayableProgram ? (

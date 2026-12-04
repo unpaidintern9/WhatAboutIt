@@ -5,7 +5,11 @@ type ThemeFileKind = "colors" | "typography" | "spacing" | "components" | "icons
 const themeNames: Record<string, { name: string; description: string }> = {
   "what-about-it": {
     name: "What About It?",
-    description: "Vintage Americana podcast studio with deep reds, warm cream, leather black, aged paper, and brass."
+    description: "Website-inspired deep plum, pink accents and editorial typography."
+  },
+  "legacy-studio": {
+    name: "Legacy Studio",
+    description: "Previous Studio appearance, retained for existing workflows."
   },
   "midnight-studio": {
     name: "Midnight Studio",

@@ -1,1 +1,20 @@
-{"primary":"#8F1D1B","secondary":"#261615","accent":"#C7953D","success":"#4D7C52","warning":"#D69B36","danger":"#B83B2E","background":"#1A1110","surface":"#F2E2C4","cards":"#FFF1D2","buttons":"#8F1D1B","icons":"#C7953D","audioMeters":"#D9AA45","text":"#211512","mutedText":"#735C4F","inverseText":"#FFF4DC","border":"#5A3128","overlay":"rgba(26,17,16,0.86)","focus":"rgba(199,149,61,0.28)"}
+{
+  "primary": "#FF328E",
+  "secondary": "#1E0E1C",
+  "accent": "#FF9EC4",
+  "success": "#80D2A1",
+  "warning": "#F3CA81",
+  "danger": "#FF8699",
+  "background": "#190B18",
+  "surface": "#291325",
+  "cards": "#321A2D",
+  "buttons": "#FF328E",
+  "icons": "#FF9EC4",
+  "audioMeters": "#80D2A1",
+  "text": "#FFF5F7",
+  "mutedText": "#E7CBD7",
+  "inverseText": "#190B18",
+  "border": "#563047",
+  "overlay": "rgba(12,4,11,0.85)",
+  "focus": "rgba(255,158,196,0.45)"
+}

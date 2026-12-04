@@ -71,7 +71,7 @@ export class StudioWindowManager {
       minWidth: 520,
       minHeight: 420,
       title: `What About It? ${studioPanelLabels[panelId]}`,
-      backgroundColor: "#1a1110",
+      backgroundColor: "#190B18",
       show: false,
       webPreferences: {
         preload: this.options.preloadPath,

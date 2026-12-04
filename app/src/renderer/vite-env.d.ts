@@ -18,6 +18,7 @@ import type { CloudEpisodeSummary, CollaborationSyncResult, CollaborationTransfe
 declare global {
   interface Window {
     studio: {
+      aiCommand?: (command: import("../shared/studio-ai").StudioAiCommand) => Promise<import("../shared/studio-ai").StudioAiSnapshot>;
       prepareReviewAudio?: (episodeId: string, track: import("../shared/timeline").TimelineTrack) => Promise<import("../shared/review-media").PreparedReviewAudio>;
       cancelPreparedReviewAudio?: () => void;
       checkRecordingDrive?: () => Promise<import("../shared/diagnostics").RecordingDriveCheck>;

@@ -1,0 +1,8 @@
+import {describe,expect,it} from "vitest";
+import {parseChatList,parseHistoryPage,parseMemorySettings,mergeHistory,validRetention} from "./studio-ai-history";
+const id="a".repeat(32), tid="b".repeat(32), job="12345678-1234-1234-1234-123456789abc";
+describe("server history contracts",()=>{
+  it("accepts only valid owner history descriptors",()=>{expect(parseChatList({conversations:[{id,title:"One",revision:0},{id:"../bad",title:"Bad",revision:1}],next_cursor:"cursor"})).toEqual({chats:[{id,title:"One",revision:0}],cursor:"cursor"});});
+  it("restores both roles and typed result refs, rejects foreign history",()=>{const page={conversation:{id,title:"One",revision:2},ordering:"oldest_first",turns:[{turn_id:tid,status:"succeeded",user:{role:"user",content:"hello"},assistant:{role:"assistant",content:"hi"},artifacts:[{child_kind:"job",child_id:job,status:"succeeded"}],context:{project:{studio_episode_id:"ep-1"}}}]};const v=parseHistoryPage(id,page);expect(v.turns[0]).toMatchObject({user:"hello",assistant:"hi",studioEpisodeId:"ep-1",resultRefs:[{type:"job",id:job,status:"succeeded"}]});expect(()=>parseHistoryPage(tid,page)).toThrow();expect(mergeHistory(v.turns,v.turns)).toHaveLength(1);});
+  it("requires versioned memory settings and safe retention",()=>{expect(parseMemorySettings({historical_enabled:1,revision:2,retention_days:30},{indexed_turns:3,eligible_turns:4})).toEqual({enabled:true,revision:2,retentionDays:30,indexed:3,eligible:4});expect(validRetention(0)).toBe(false);expect(validRetention(3651)).toBe(false);expect(()=>parseMemorySettings({historical_enabled:"true",revision:1})).toThrow();});
+});

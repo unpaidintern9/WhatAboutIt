@@ -1,0 +1,154 @@
+
+/* Native assistant uses the same website-derived palette, without a fixed overlay. */
+.studio-ai-view { min-width: 0; max-width: 1000px; margin-inline: auto; width: 100%; color: var(--color-text); }
+.studio-ai-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.studio-ai-header h2 { margin: 4px 0; font-family: var(--font-heading); }
+.studio-ai-header p { margin: 4px 0; color: var(--color-mutedText); }
+.studio-ai-notice { color: var(--color-mutedText); font-size: 13px; }
+.studio-ai-login, .studio-ai-composer, .studio-ai-tools { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.studio-ai-view :is(button, input, textarea, summary) { font-family: var(--font-body); border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-surface); color: var(--color-text); padding: 8px 12px; }
+.studio-ai-view button:disabled { opacity: .45; cursor: not-allowed; }
+.studio-ai-view .studio-ai-primary { background: var(--color-primary); color: var(--color-inverseText); font-weight: 700; }
+.studio-ai-view label { display: flex; flex-direction: column; gap: 5px; }
+.studio-ai-view details { min-width: 0; }
+.studio-ai-view details[open] { width: 100%; }
+.studio-ai-view details button { margin: 4px; }
+.studio-ai-view code { overflow-wrap: anywhere; }
+.studio-ai-thread { display: grid; align-content: start; gap: 12px; min-height: 180px; max-height: 50vh; overflow-y: auto; padding: 4px; }
+.studio-ai-message { background: var(--color-surface); border: 1px solid var(--color-border); border-radius: 12px; padding: 12px 16px; overflow-wrap: anywhere; }
+.studio-ai-message.user { margin-left: 12%; background: color-mix(in srgb, var(--color-primary) 17%, var(--color-surface)); }
+.studio-ai-message strong { color: var(--color-accent); font-size: 12px; }
+.studio-ai-message p { white-space: pre-wrap; margin: 6px 0; line-height: 1.5; }
+.studio-ai-empty { text-align: center; color: var(--color-mutedText); margin-block: 42px; font-family: var(--font-heading); font-size: 24px; }
+.studio-ai-composer { border: 1px solid var(--color-border); border-radius: 14px; padding: 12px; background: var(--color-surface); }
+.studio-ai-composer textarea, .studio-ai-composer > label { width: 100%; }
+.studio-ai-composer textarea { resize: vertical; min-height: 60px; }
+.studio-ai-composer .studio-ai-context { flex-direction: row; align-items: center; font-size: 12px; }
+.studio-ai-composer input[type=checkbox] { accent-color: var(--color-primary); }
+.studio-ai-view :is(button,input,textarea,summary):focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+
+/* Additive production review cards; existing Studio navigation/layout are untouched. */
+.studio-ai-production { display: grid; gap: 12px; min-width: 0; }
+.studio-ai-production:empty { display:none; }
+.studio-ai-card,.studio-ai-projects { border:1px solid var(--color-border); background:var(--color-surface); border-radius:12px; padding:14px; min-width:0; }
+.studio-ai-card-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.studio-ai-card-heading h3 { font-family:var(--font-heading); margin:4px 0; font-size:20px; }
+.studio-ai-card-heading small { color:var(--color-accent); font-size:11px; }
+.studio-ai-card-heading > span,.studio-ai-card-heading > strong,.studio-ai-subtle { color:var(--color-mutedText); font-size:12px; }
+.studio-ai-coverage { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-block:12px; }
+.studio-ai-coverage > div { display:grid; grid-template-columns:1fr auto; gap:5px; font-size:12px; }
+.studio-ai-card progress { width:100%; accent-color:var(--color-primary); grid-column:1/-1; height:7px; }
+.studio-ai-card p,.studio-ai-projects p { font-size:13px; line-height:1.5; margin:8px 0; overflow-wrap:anywhere; }
+.studio-ai-card ol { font-size:13px; padding-left:20px; margin:10px 0; }
+.studio-ai-card li { margin:6px 0; }
+.studio-ai-card details,.studio-ai-projects details { margin-top:8px; }
+.studio-ai-highlight { border-top:1px solid var(--color-border); margin-top:8px; padding-top:8px; }
+.studio-ai-highlight small { display:block; color:var(--color-mutedText); }
+.studio-ai-reel { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:9px 0; border-bottom:1px solid var(--color-border); font-size:12px; }
+.studio-ai-reel span { flex:1; min-width:0; color:var(--color-mutedText); overflow-wrap:anywhere; }
+.studio-ai-view .studio-ai-thread { max-height:55vh; }
+.studio-ai-projects > summary { cursor:pointer; border:0; padding:0; }
+.studio-ai-projects button,.studio-ai-card > button { margin:5px 6px 0 0; }
+.studio-ai-projects > label { margin-top:8px; }
+@media(max-width:700px){.studio-ai-coverage { grid-template-columns:1fr; }}
+
+/* Compact assistant: normal-flow composer and optional drawers, no overlay over the conversation. */
+.studio-ai-view.studio-ai-compact{max-width:820px;display:flex;flex-direction:column;gap:12px;margin:0 auto;padding:0;min-height:0;min-width:0}
+.studio-ai-top{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--color-border);padding:0 0 10px}
+.studio-ai-top h2{font-family:var(--font-heading);font-size:22px;line-height:1.15;margin:0 0 3px}
+.studio-ai-top-actions,.studio-ai-shortcuts,.studio-ai-inline{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.studio-ai-shortcuts{gap:6px}
+.studio-ai-compact button,.studio-ai-compact input,.studio-ai-compact select{font-size:12px;min-height:32px}
+.studio-ai-compact button{padding:6px 10px;border-radius:8px}
+.studio-ai-compact button[aria-expanded="true"],.studio-ai-compact button[aria-current="true"],.studio-ai-compact button[aria-pressed="true"]{background:color-mix(in srgb,var(--color-primary) 13%,var(--color-surface));border-color:var(--color-accent);color:var(--color-text)}
+.studio-ai-source{flex:1;min-width:100px;color:var(--color-mutedText);font-size:12px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.studio-ai-drawer{display:grid;gap:8px;min-width:0;max-height:36vh;overflow:auto;border:1px solid var(--color-border);border-radius:10px;padding:12px;background:var(--color-surface)}
+.studio-ai-drawer p{font-size:12px;line-height:1.45;margin:3px 0}
+.studio-ai-inline input[type="search"],.studio-ai-inline input:not([type]){flex:1;min-width:100px}
+.studio-ai-history-row{display:flex;gap:8px;align-items:center;min-width:0;border-bottom:1px solid var(--color-border);padding:4px 0}
+.studio-ai-history-title{flex:1;text-align:left;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.studio-ai-history-title small{margin-left:8px;color:var(--color-mutedText)}
+.studio-ai-checkbox{display:flex!important;flex-direction:row!important;align-items:center;gap:6px;font-size:12px;min-width:0}
+.studio-ai-checkbox input{min-height:auto;width:14px;height:14px;accent-color:var(--color-primary)}
+.studio-ai-memory-form{display:grid;gap:8px}
+.studio-ai-memory-form>label:not(.studio-ai-checkbox){display:grid;gap:4px;font-size:12px}
+.studio-ai-signin,.studio-ai-welcome{padding:26px 8px;text-align:center}
+.studio-ai-signin h3,.studio-ai-welcome h3{font-family:var(--font-heading);font-size:24px;font-weight:400;margin:0 0 8px}
+.studio-ai-signin p,.studio-ai-welcome p{font-size:13px;color:var(--color-mutedText)}
+.studio-ai-signin .studio-ai-inline,.studio-ai-welcome .studio-ai-inline{justify-content:center}
+.studio-ai-compact .studio-ai-thread{max-height:clamp(230px,54vh,630px);min-height:200px;padding:8px 2px;display:flex;flex-direction:column;gap:16px;overflow:auto;overscroll-behavior:contain}
+.studio-ai-compact .studio-ai-message{max-width:100%;width:fit-content;margin:0;border:0;border-radius:0;padding:0;background:transparent}
+.studio-ai-compact .studio-ai-message.user{align-self:flex-end;max-width:min(88%,560px);padding:10px 14px;border:1px solid var(--color-border);border-radius:14px;background:color-mix(in srgb,var(--color-primary) 12%,var(--color-surface))}
+.studio-ai-compact .studio-ai-message strong{font-size:11px;color:var(--color-mutedText)}
+.studio-ai-compact .studio-ai-message p{font-size:14px;line-height:1.6;margin:5px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.studio-ai-compact .studio-ai-production{gap:10px}
+.studio-ai-compact .studio-ai-card{padding:11px;border-radius:10px;background:var(--color-surface)}
+.studio-ai-compact .studio-ai-card-heading h3{font-family:var(--font-body);font-weight:600;font-size:14px;margin:0}
+.studio-ai-evidence summary,.studio-ai-compact details>summary{font-size:12px;cursor:pointer}
+.studio-ai-compact .studio-ai-card p{font-size:12px;margin:5px 0}
+.studio-ai-counts{display:flex;gap:10px;flex-wrap:wrap;font-size:11px;color:var(--color-mutedText);margin:8px 0}
+.studio-ai-counts strong{color:var(--color-text)}
+.studio-ai-status{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--color-mutedText)}
+.studio-ai-status[role="alert"]{color:var(--color-text);border-left:2px solid var(--color-accent);padding-left:8px}
+.studio-ai-compact .studio-ai-composer{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:14px;background:var(--color-surface);position:static}
+.studio-ai-compact .studio-ai-composer textarea{min-height:35px;max-height:116px;height:auto;resize:none;overflow:auto;background:transparent;border:0;padding:7px 4px;box-shadow:none;font-size:14px;line-height:1.45}
+.studio-ai-composer-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:32px}
+.studio-ai-composer-footer .studio-ai-context{flex:1;min-width:0;color:var(--color-mutedText);overflow:hidden}
+.studio-ai-compact .studio-ai-send{margin-left:auto;min-width:33px;width:33px;height:33px;min-height:33px;border-radius:50%;padding:0;font-size:19px;display:grid;place-items:center}
+.studio-ai-compact .studio-ai-local{max-height:48vh;overflow:auto}
+.studio-ai-track-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:6px;margin:8px 0}
+.studio-ai-track-list button{display:grid;text-align:left;gap:3px}
+.studio-ai-track-list small{font-size:10px;color:var(--color-mutedText)}
+.studio-ai-local video,.studio-ai-local audio{display:block;width:100%;max-height:260px;margin:8px 0;border-radius:8px;background:var(--color-background)}
+.studio-ai-compact :focus-visible{outline:2px solid var(--color-accent);outline-offset:2px}
+@media(max-width:700px){.studio-ai-compact .studio-ai-thread{max-height:45vh}.studio-ai-source{text-align:left;flex-basis:100%}.studio-ai-drawer{max-height:33vh}}
+
+/* Review AI takes the existing inspector slot; it never covers the timeline or preview. */
+body .studio-shell--review .edit-studio.ai-review-open .edit-studio-workspace{
+  grid-template-columns:minmax(0,1fr) clamp(280px,29vw,340px);min-height:0;
+}
+body .studio-shell--review .edit-studio.ai-review-open .edit-track-inspector[hidden]{display:none!important}
+body .studio-shell--review .edit-studio-actions>.review-ai-toggle{display:inline-flex;gap:6px;align-items:center;justify-content:center;min-width:48px;padding-inline:9px;border:1px solid var(--color-border);color:var(--color-accent);background:var(--color-surface);border-radius:7px}
+body .studio-shell--review .edit-studio-actions>.review-ai-toggle[aria-expanded="true"]{background:color-mix(in srgb,var(--color-primary) 17%,var(--color-surface));border-color:var(--color-primary);color:var(--color-text)}
+.review-ai-dock{grid-column:2;grid-row:1;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:8px;padding:10px 11px 12px;border-left:1px solid var(--color-border);background:var(--color-background);color:var(--color-text)}
+.review-ai-dock-title{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0;font:600 12px/1.4 var(--font-body)}
+.review-ai-dock-title>span{display:flex;align-items:center;gap:6px;color:var(--color-accent)}
+.review-ai-dock-title>button{display:grid;place-items:center;width:28px;height:28px;min-height:28px;padding:0;border:1px solid var(--color-border);border-radius:6px;background:var(--color-surface);color:var(--color-text);font-size:20px;line-height:1;cursor:pointer}
+.review-ai-dock .studio-ai-embedded{flex:1 1 0;min-height:0;gap:8px;width:100%;max-width:none;overflow:visible}
+.review-ai-dock .studio-ai-top{padding-bottom:6px;gap:5px;flex-wrap:wrap}
+.review-ai-dock .studio-ai-top h2{font:600 13px/1.3 var(--font-body);margin:0}
+.review-ai-dock .studio-ai-top-actions,.review-ai-dock .studio-ai-inline,.review-ai-dock .studio-ai-shortcuts{gap:5px}
+.review-ai-dock .studio-ai-source{flex-basis:100%;min-width:0;text-align:left;font-size:10px}
+.review-ai-dock .studio-ai-embedded button{min-height:28px;font-size:11px;padding:5px 7px}
+.review-ai-dock .studio-ai-embedded .studio-ai-thread{flex:1 1 150px;min-height:100px;max-height:none;padding:3px 1px;gap:10px}
+.review-ai-dock .studio-ai-embedded .studio-ai-message p{font-size:12px;line-height:1.5}
+.review-ai-dock .studio-ai-embedded .studio-ai-welcome,.review-ai-dock .studio-ai-embedded .studio-ai-signin{padding:12px 3px}
+.review-ai-dock .studio-ai-embedded :is(.studio-ai-welcome,.studio-ai-signin) h3{font-size:17px}
+.review-ai-dock .studio-ai-embedded :is(.studio-ai-welcome,.studio-ai-signin) p{font-size:11px}
+.review-ai-dock .studio-ai-embedded .studio-ai-composer{flex-shrink:0;gap:4px;padding:6px 8px;margin-top:auto}
+.review-ai-dock .studio-ai-embedded .studio-ai-composer textarea{min-height:29px;max-height:82px;font-size:12px;padding:4px 2px}
+.review-ai-dock .studio-ai-embedded .studio-ai-composer-footer{min-height:28px}
+.review-ai-dock .studio-ai-embedded .studio-ai-context{font-size:10px;overflow-wrap:anywhere}
+.review-ai-dock .studio-ai-embedded .studio-ai-send{width:28px;height:28px;min-width:28px;min-height:28px;padding:0;font-size:16px}
+.review-ai-dock .studio-ai-embedded :is(.studio-ai-drawer,.studio-ai-local){max-height:180px;flex:0 1 auto;padding:8px}
+.review-ai-dock .studio-ai-embedded .studio-ai-coverage{grid-template-columns:1fr}
+.review-ai-dock .studio-ai-status{font-size:10px}
+@media(max-width:800px){body .studio-shell--review .edit-studio.ai-review-open .edit-studio-workspace{grid-template-columns:minmax(0,1fr);overflow:visible}.review-ai-dock{grid-column:1;grid-row:2;border-left:0;border-top:1px solid var(--color-border);min-height:300px;max-height:410px}}
+
+/* Sprint 24 parity: inline evidence, narrow local edit mode, media ticket player. */
+.studio-ai-local-chat{min-height:0;display:flex;flex-direction:column;gap:8px;flex:1}
+.studio-ai-local-chat .studio-ai-thread{flex:1;min-height:100px}
+.studio-ai-local-chat .studio-ai-composer{display:flex;flex-direction:row;align-items:end;gap:6px}
+.studio-ai-local-chat .studio-ai-composer textarea{flex:1;min-width:0}
+.studio-ai-local-chat :is(video,audio),.studio-ai-media :is(video,audio){width:100%;max-height:260px;display:block;border-radius:8px;background:var(--color-background);margin:6px 0}
+.studio-ai-producer{display:grid;gap:8px;width:100%;min-width:0;margin-top:8px}
+.studio-ai-producer code{display:block;overflow-wrap:anywhere;font-size:10px}
+.studio-ai-quote{border-left:2px solid var(--color-accent);padding-left:8px;margin:8px 0}
+.studio-ai-quote blockquote{margin:4px 0;color:var(--color-text);font-size:12px;line-height:1.5;white-space:pre-wrap}
+.studio-ai-knowledge{display:grid;gap:8px;margin-top:8px}
+.studio-ai-top-actions button{display:inline-flex;align-items:center;justify-content:center;gap:4px}
+.studio-ai-composer-options{margin-left:auto;max-width:190px}
+.studio-ai-composer-options>summary{padding:5px 8px;list-style:none}
+.studio-ai-composer-options>label{font-size:11px;white-space:normal}
+.review-ai-dock .studio-ai-media video{max-height:170px}
+.review-ai-dock .studio-ai-local-chat .studio-ai-composer{margin-top:auto}

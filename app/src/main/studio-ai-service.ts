@@ -1,0 +1,506 @@
+import { ipcMain, session, shell, type Session, type WebContents } from "electron";
+import { randomUUID } from "node:crypto";
+import { AI_GATEWAY, aiContext, validAiReference, validStudioEpisode, type StudioAiCommand, type StudioAiMessage, type StudioAiSnapshot } from "../shared/studio-ai";
+import { mediaWorkStatus } from "./media-work-scheduler";
+import {StudioAiUpload} from "./studio-ai-upload";
+import {mapVerifiedPage,mergeVerifiedTranscript,type CloudTranscriptState} from "../shared/studio-ai-transcript";
+import type {UploadPin} from "../shared/studio-ai-upload";
+import {parseProducerExtras,safePlaybackGrant,knowledgeList,knowledgeMatches,type PlaybackGrant,type KnowledgeSource,type KnowledgeMatch} from "../shared/studio-ai-producer";
+import { parseEditorialEvidence,parseProductionEvidence,type EditorialEvidence,type ProductionEvidence } from "../shared/studio-ai-evidence";
+import { historyCursor, mergeHistory, parseChatList, parseHistoryPage, parseMemorySettings, validRetention, type AiChatSummary, type AiHistoryTurn, type AiMemorySettings, type AiResultReference } from "../shared/studio-ai-history";
+import { approvalLimit, digest, hexId, jobId, money, parseEpisodeAnalysis, parseEpisodeList, parseExecution, parseJob, parsePlan, parsePreferences, rows, studioId, ticks, terminalExecution, type AiEpisode, type AiEpisodeAnalysis, type AiExecution, type AiJob, type AiPreference } from "../shared/studio-ai-production";
+
+type Json = Record<string, unknown>;
+const obj = (value: unknown): Json => value && typeof value === "object" && !Array.isArray(value) ? value as Json : {};
+const str = (value: unknown): string => typeof value === "string" ? value : "";
+const ref = (value: unknown): string => { if (!validAiReference(value)) throw new Error("Invalid AI reference."); return value; };
+const safeMessage = (error: unknown) => error instanceof Error ? error.message : "AI request unavailable.";
+type Pending = { text: string; key: string; context: ReturnType<typeof aiContext>; conversation?: string; previous?: string; turn?: string; source?: { id: string; revision: string };upload?:UploadPin;result?:UploadPin };
+class DesktopAi {
+  private readonly transport: Session = session.fromPartition("wai-ai-" + randomUUID());
+  private token = "";
+  private expires = 0;
+  private signedIn = false;
+  private available = false;
+  private conversation?: string;
+  private previous?: string;
+  private messages: StudioAiMessage[] = [];
+  private recent: string[] = [];
+  private pending?: Pending;
+  private plan?: StudioAiSnapshot["plan"];
+  private account: Json = {};
+  private limit = 0;
+  private episodes?: AiEpisode[];
+  private nextCursor?: string;
+  private analysis?: AiEpisodeAnalysis;
+  private execution?: AiExecution;
+  private job?: AiJob;
+  private preferences?: AiPreference[];
+  private approval?: { hash: string; key: string; id?: string; cost: number; source?: { id: string; revision: string } };
+  private planSource?: { id: string; revision: string };
+  private notice = "Sign in to your private AI workspace.";
+  private error?: string;
+  private retryAfterMs?: number;
+  private chats?: AiChatSummary[];
+  private chatsCursor?: string;
+  private chatQuery = "";
+  private chatArchived = false;
+  private history: AiHistoryTurn[] = [];
+  private historyCursor?: string;
+  private restoredEpisodeId?: string;
+  private memory?: AiMemorySettings;
+  private memorySources: string[] = [];
+  private resultRefs: AiResultReference[] = [];
+  private editorial?: EditorialEvidence;
+  private quality?: ProductionEvidence;
+  private continuation?: {id:string;cid:string};
+  private followedContinuations=new Set<string>();
+  private playback?:PlaybackGrant;
+  private knowledge?:KnowledgeSource[];
+  private matches?:KnowledgeMatch[];
+  private knowledgeText?:StudioAiSnapshot["knowledgeText"];
+  private selectedResult?:string;
+  private capabilities:string[]=[];
+  busy = false;
+  private disposed = false;
+  private readonly lifetime = new AbortController();
+  private uploadClient=new StudioAiUpload((path,body)=>this.request(path,body),(url,init)=>this.transport.fetch(url,init),this.lifetime.signal);
+  private planUpload?:UploadPin;
+  private planResult?:UploadPin;
+  private jobPin?:UploadPin;
+  private analysisSource?:Json;
+  private transcript?:CloudTranscriptState;
+  snapshot(): StudioAiSnapshot {
+    return { signedIn: this.signedIn, available: this.available, messages: [...this.messages], conversationId: this.conversation, recent: [...this.recent], pending: !!this.pending, notice: this.notice, plan: this.plan, accountScope: hexId(this.account.project_id) ? this.account.project_id : undefined, episodes: this.episodes, nextCursor: this.nextCursor, analysis: this.analysis, execution: this.execution, job: this.job, preferences: this.preferences, approvalPending: !!this.approval && !this.execution, executionRef: this.approval?.id, chats:this.chats,chatsCursor:this.chatsCursor,history:this.history,historyCursor:this.historyCursor,restoredEpisodeId:this.restoredEpisodeId,memory:this.memory,memorySources:this.memorySources,resultRefs:this.resultRefs,maxApprovalUsd:this.limit,error:this.error,retryAfterMs:this.retryAfterMs,editorial:this.editorial,quality:this.quality,continuationReady:!!this.continuation,playback:this.playback&&this.playback.expiresAt>Date.now()?this.playback:undefined,knowledge:this.knowledge,knowledgeMatches:this.matches,knowledgeText:this.knowledgeText,capabilities:this.capabilities,selectedResult:this.selectedResult,upload:this.uploadClient.snapshot(),transcript:this.transcript };
+  }
+  private async call(path: string, body?: Json, auth = true): Promise<Json> {
+    if (this.disposed) throw new Error("Studio window closed.");
+    const headers: Record<string,string> = { accept: "application/json" };
+    if (body) headers["content-type"] = "application/json";
+    if (auth && this.token) headers.authorization = "Bearer " + this.token;
+    let response: Response;
+    try {
+      response = await this.transport.fetch(AI_GATEWAY + path, { method: body ? "POST" : "GET", headers, body: body ? JSON.stringify(body) : undefined, credentials: "include", redirect: "error", cache: "no-store", signal: AbortSignal.any([AbortSignal.timeout(15000),this.lifetime.signal]) });
+    } catch { throw new Error("AI connection unavailable. Existing Studio tools still work offline."); }
+    if (this.disposed) throw new Error("Studio window closed.");
+    if (response.status === 401) { this.token = ""; this.expires = 0; this.signedIn = false; this.available = false; this.resetConversation(); this.clearAccount(); this.recent = []; throw new Error("AI sign-in expired or access was denied. Sign in again."); }
+    if (!response.ok) {
+      if(response.status===429||response.status===503){
+        const raw=response.headers.get("retry-after");
+        const delay=raw?(Number.isFinite(Number(raw))?Number(raw)*1000:Date.parse(raw)-Date.now()):10000;
+        this.retryAfterMs=Math.min(120000,Math.max(3000,Number.isFinite(delay)?delay:10000));
+      }
+      throw new Error("AI gateway returned HTTP " + response.status + ". Check status before retrying.");
+    }
+    if (Number(response.headers.get("content-length") ?? 0) > 2000000) throw new Error("AI response exceeded its size limit.");
+    const raw = await response.text();
+    if (raw.length > 2000000) throw new Error("AI response exceeded its size limit.");
+    try { return obj(JSON.parse(raw)); } catch { throw new Error("The AI gateway returned an unreadable response."); }
+  }
+  private setToken(value: Json) {
+    if (typeof value.access_token !== "string" || value.access_token.length > 4096 || !value.access_token || typeof value.token_expires_at !== "number" || value.token_expires_at * 1000 <= Date.now()) throw new Error("Invalid AI session response.");
+    this.token = value.access_token;
+    this.expires = value.token_expires_at * 1000;
+  }
+  private async request(path: string, body?: Json) {
+    if (!this.signedIn) throw new Error("Sign in first.");
+    if (this.expires - Date.now() < 60000) this.setToken(await this.call("/auth/refresh", {}, true));
+    return this.call(path, body);
+  }
+  private resetConversation() { this.messages = []; this.conversation = undefined; this.previous = undefined; this.pending = undefined; this.plan = undefined; this.planSource = undefined; this.approval = undefined; this.execution = undefined; this.job = undefined; this.history=[];this.historyCursor=undefined;this.restoredEpisodeId=undefined;this.memorySources=[];this.resultRefs=[];this.editorial=undefined;this.quality=undefined;this.continuation=undefined;this.playback=undefined;this.followedContinuations.clear();this.selectedResult=undefined;this.planUpload=undefined;this.planResult=undefined;this.jobPin=undefined; }
+  private clearAccount() { this.account = {}; this.limit = 0; this.episodes = undefined; this.nextCursor = undefined; this.analysis = undefined; this.preferences = undefined; this.chats=undefined;this.chatsCursor=undefined;this.chatQuery="";this.chatArchived=false;this.memory=undefined;this.knowledge=undefined;this.matches=undefined;this.knowledgeText=undefined;this.capabilities=[];this.uploadClient.clear();this.analysisSource=undefined;this.transcript=undefined; }
+  private assertIdle() { if (this.pending || (this.execution && !terminalExecution(this.execution.status)) || (this.approval && !this.execution)) throw new Error("Check the pending request or production run before continuing."); }
+  private async readChats(query:string,archived:boolean,cursor?:string) {
+    const page=parseChatList(await this.request("/v1/conversations?"+new URLSearchParams({q:query,cursor:cursor??"",archived:String(archived),limit:"20"})));
+    this.chats=cursor?[...new Map([...(this.chats??[]),...page.chats].map(c=>[c.id,c])).values()].slice(0,500):page.chats;
+    this.chatsCursor=page.cursor===cursor?undefined:page.cursor;
+    this.chatQuery=query;this.chatArchived=archived;
+  }
+  private async readHistory(id:string,cursor?:string) {
+    const page=parseHistoryPage(id,await this.request("/v1/conversations/"+ref(id)+"/history?"+new URLSearchParams({cursor:cursor??"",limit:"20"})));
+    if(!cursor){this.resetConversation();this.conversation=id;}
+    this.history=mergeHistory(this.history,page.turns);
+    this.historyCursor=page.cursor===cursor?undefined:page.cursor;
+    this.messages=this.history.flatMap((t):StudioAiMessage[]=>[...(t.user!==undefined?[{role:"user" as const,text:t.user,turnId:t.id}]:[]),...(t.assistant!==undefined?[{role:"assistant" as const,text:t.assistant,turnId:t.id}]:[])]);
+    this.resultRefs=[...new Map(this.history.flatMap(t=>t.resultRefs).map(r=>[r.type+":"+r.id,r])).values()];
+    const last=[...this.history].reverse().find(t=>t.status==="succeeded");
+    this.previous=last?.id;
+    this.restoredEpisodeId=last?.studioEpisodeId;
+    this.memorySources=last?.memorySources??[];
+    this.remember(id);
+    this.notice=this.historyCursor?"Load remaining messages before continuing.":"Conversation restored.";
+    if(!this.historyCursor){
+      const activeRuns=this.resultRefs.filter(r=>r.type==="execution"&&["approved","queued","running"].includes(r.status));
+      if(activeRuns.length===1){try{await this.readExecution(activeRuns[0].id);}catch(error){if(!this.signedIn)throw error;this.notice="Saved run retained; reopen it from Results.";}}
+      const tail=this.history.at(-1);
+      if(tail && ["queued","running"].includes(tail.status)){
+        // Reattach to a known server turn only. Never submit a new turn during recovery.
+        this.pending={text:tail.user??"",key:randomUUID(),context:aiContext(undefined,true,[]),conversation:id,turn:tail.id};
+        this.notice="Previous request is still processing.";
+      }
+    }
+  }
+  private async readMemory() {
+    const settings=await this.request("/v1/conversations/memory-settings");
+    const index=await this.request("/v1/conversations/index-status");
+    this.memory=parseMemorySettings(settings,index);
+  }
+  private async refreshPolicy() {
+    const caps=await this.request("/v1/capabilities");
+    this.available=caps.processing_window_open===true;
+    this.capabilities=Object.entries(obj(caps.production_presets)).filter(([,v])=>typeof obj(v).label==="string").map(([,v])=>str(obj(v).label)).slice(0,20);
+    this.limit = approvalLimit(this.account, await this.request("/v1/operating-policy"));
+  }
+  private async manifest(id: string) {
+    if (!validStudioEpisode(id)) throw new Error("Invalid Studio episode.");
+    const m = await this.request("/v1/studio/episodes/" + encodeURIComponent(id) + "/manifest");
+    if (m.studio_episode_id !== id || !Array.isArray(m.tracks) || typeof m.published_revision !== "string" || !m.published_revision) throw new Error("The selected episode is not available in the authorized cloud library.");
+    return m;
+  }
+  private async readExecution(id: string) {
+    const value=await this.request("/v1/executions/" + ref(id));
+    this.execution = parseExecution(id,value);
+    const next=obj(value.continuation);
+    this.continuation=terminalExecution(this.execution.status)&&hexId(next.id)&&hexId(value.conversation_id)&&value.conversation_id===this.conversation&&typeof next.http==="number"&&next.http>=200&&next.http<300&&!this.followedContinuations.has(next.id)?{id:next.id,cid:value.conversation_id}:undefined;
+    this.notice = this.execution.message || ("Production: " + this.execution.status);
+    this.resultRefs=[...new Map([...this.resultRefs,{type:"execution" as const,id,status:this.execution.status},...this.execution.jobs.map(id=>({type:"job" as const,id,status:"succeeded"}))].map(r=>[r.type+":"+r.id,r])).values()];
+  }
+  private async verifyPlanInputs(){
+    if(this.planUpload){const v=await this.uploadClient.verify(this.planUpload.id);if(v.sha256!==this.planUpload.sha256||v.bytes!==this.planUpload.bytes)throw new Error("Uploaded source changed.");}
+    if(this.planResult){const pin=this.planResult;await this.readJob(pin.id);if(this.jobPin?.sha256!==pin.sha256||this.jobPin?.bytes!==pin.bytes)throw new Error("Completed source receipt changed or is incomplete.");}
+  }
+  private async readJob(id: string) {
+    if (!jobId(id)) throw new Error("Invalid job reference.");
+    const job = await this.request("/v1/jobs/" + id);
+    const result = job.status === "succeeded" ? await this.request("/v1/jobs/" + id + "/artifacts/result") : {};
+    this.job = parseJob(id,job,result);
+    const media=obj(result.media??obj(result.result).media);
+    this.jobPin=this.job.mediaVerified&&digest(media.sha256)&&ticks(media.bytes)&&media.bytes>0?{id,sha256:media.sha256,bytes:media.bytes}:undefined;
+    this.quality=parseProductionEvidence(obj(result.result??result));
+    this.resultRefs=[...new Map([...this.resultRefs,{type:"job" as const,id,status:this.job.status}].map(r=>[r.type+":"+r.id,r])).values()];
+  }
+  private remember(id: string) { this.recent = [id,...this.recent.filter(x=>x!==id)].slice(0,30); }
+  async dispose() {
+    this.disposed = true; this.lifetime.abort(); this.token = ""; this.signedIn = false; this.available = false; this.resetConversation(); this.clearAccount(); this.recent = [];
+    await this.transport.clearStorageData({ storages: ["cookies"] }).catch(()=>undefined);
+  }
+  async run(command: StudioAiCommand): Promise<StudioAiSnapshot> {
+    if (command.type === "status") return this.snapshot();
+    if (this.busy) return this.snapshot();
+    this.busy = true;
+    this.error=undefined;this.retryAfterMs=undefined;
+    try {
+      if (command.type !== "logout") {
+        const work = mediaWorkStatus();
+        if (work.capturing > 0 || work.finalizing > 0) throw new Error("Finish recording and saving before using cloud AI.");
+      }
+      switch (command.type) {
+        case "login": {
+          if (typeof command.code !== "string" || !command.code.trim() || command.code.length > 256) throw new Error("Enter your private access code.");
+          this.token = ""; this.expires = 0; this.signedIn = false; this.available = false; this.resetConversation(); this.clearAccount(); this.recent = [];
+          await this.transport.clearStorageData({ storages: ["cookies"] });
+          this.setToken(await this.call("/auth/session", { access_code: command.code.trim() }, false));
+          this.account = await this.call("/auth/me");
+          this.signedIn = true;
+          await this.refreshPolicy();
+          try{await this.readChats("",false);}catch(error){if(!this.signedIn)throw error;this.chats=undefined;}
+          this.notice = this.available ? "Connected to WhatAboutIt AI." : "Signed in. AI processing is currently unavailable.";
+          break;
+        }
+        case "refresh": {
+          await this.refreshPolicy();
+          this.notice = this.available ? "Connected to WhatAboutIt AI." : "AI processing is currently unavailable.";
+          break;
+        }
+        case "new": {
+          this.assertIdle();
+          this.resetConversation(); this.notice = "New conversation."; break;
+        }
+        case "send": {
+          this.assertIdle();
+          if(this.historyCursor)throw new Error("Load remaining saved messages first.");
+          if (typeof command.message !== "string" || !command.message.trim() || command.message.length > 4000) throw new Error("Enter a message of up to 4,000 characters.");
+          this.available = (await this.request("/v1/capabilities")).processing_window_open === true;
+          if (!this.available) throw new Error("AI processing is currently unavailable.");
+          if(command.indexable!==undefined&&typeof command.indexable!=="boolean")throw new Error("Invalid memory selection.");
+          let uploadPin:UploadPin|undefined,resultPin:UploadPin|undefined;
+          if(command.uploadId!==undefined){if(command.resultId!==undefined||command.episodeId!==undefined||!jobId(command.uploadId))throw new Error("Select one source.");uploadPin=await this.uploadClient.verify(command.uploadId);}
+          if(command.resultId!==undefined){if(!jobId(command.resultId)||command.episodeId!==undefined)throw new Error("Select one source.");await this.readJob(command.resultId);if(this.job?.status!=="succeeded"||(!this.job.mediaVerified&&!this.messages.some(m=>m.producer?.artifacts.some(a=>a.jobId===command.resultId))))throw new Error("The selected completed result is not verified.");resultPin=this.jobPin;}
+          let pin: Pending["source"];
+          if (command.episodeId !== undefined) {
+            const m = await this.manifest(command.episodeId);
+            pin = {id:command.episodeId,revision: String(m.published_revision)};
+            if(this.previous&&this.restoredEpisodeId&&this.restoredEpisodeId!==pin.id)throw new Error("Start a new chat before switching episodes.");
+            if(this.planSource && this.previous && (this.planSource.id!==pin.id || this.planSource.revision!==pin.revision)) throw new Error("Start a new conversation after switching episodes or recording revisions.");
+          } else if(!command.resultId&&!command.uploadId&&this.planSource && this.previous) {
+            const m=await this.manifest(this.planSource.id);
+            if(m.published_revision!==this.planSource.revision) throw new Error("Episode revision changed. Start a new conversation.");
+            pin=this.planSource;
+          } else if(!command.resultId&&!command.uploadId&&this.restoredEpisodeId&&this.previous){
+            const m=await this.manifest(this.restoredEpisodeId);
+            pin={id:this.restoredEpisodeId,revision:String(m.published_revision)};
+          }
+          const context = aiContext(command.episodeId, !!this.previous, [], command.indexable!==false, command.resultId,command.uploadId);
+          this.selectedResult=command.resultId;
+          this.pending = { text: command.message.trim(), key: randomUUID(), context, conversation: this.conversation, previous: this.previous, source:pin,upload:uploadPin,result:resultPin };
+          this.messages.push({ role: "user", text: this.pending.text });
+          this.plan = undefined; this.approval=undefined; this.execution=undefined; this.job=undefined;this.memorySources=[];this.editorial=undefined;this.quality=undefined;this.continuation=undefined;
+          await this.advance(); break;
+        }
+        case "poll": { if (this.pending) await this.advance(); break; }
+        case "reopen": {
+          this.assertIdle();
+          await this.readHistory(ref(command.conversationId));break;
+        }
+        case "chats": {
+          if(typeof command.query!=="string"||command.query.length>160||typeof command.archived!=="boolean"||(command.cursor!==undefined&&(!historyCursor(command.cursor)||command.cursor!==this.chatsCursor||command.query.trim()!==this.chatQuery||command.archived!==this.chatArchived)))throw new Error("Invalid saved chat search.");
+          await this.readChats(command.query.trim(),command.archived,command.cursor);
+          this.notice="Saved chats loaded.";break;
+        }
+        case "history-more": {
+          if(!this.conversation||!this.historyCursor||this.pending)throw new Error("No further saved messages.");
+          await this.readHistory(this.conversation,this.historyCursor);break;
+        }
+        case "history-change": {
+          this.assertIdle();
+          const id=ref(command.id), row=this.chats?.find(c=>c.id===id);
+          if(!row||!ticks(command.revision)||row.revision!==command.revision||!["rename","archive","restore"].includes(command.action))throw new Error("Refresh the saved chat list first.");
+          if(command.action==="rename"&&(typeof command.title!=="string"||!command.title.trim()||command.title.length>160))throw new Error("Enter a chat title of up to 160 characters.");
+          await this.request("/v1/conversations/"+id+"/"+command.action,{expected_revision:command.revision,...(command.action==="rename"?{title:command.title?.trim()}:{})});
+          if(command.action==="archive"&&this.conversation===id)this.resetConversation();
+          await this.readChats(this.chatQuery,this.chatArchived);
+          this.notice="Saved conversation updated.";break;
+        }
+        case "memory": {
+          await this.readMemory();this.notice="Memory settings loaded.";break;
+        }
+        case "memory-change": {
+          if(!this.memory||!ticks(command.revision)||command.revision!==this.memory.revision||typeof command.enabled!=="boolean"||(command.retentionDays!==undefined&&!validRetention(command.retentionDays)))throw new Error("Refresh memory settings before changing them.");
+          await this.request("/v1/conversations/memory-settings",{historical_enabled:command.enabled,expected_revision:command.revision,...(command.retentionDays===undefined?{}:{retention_days:command.retentionDays})});
+          await this.readMemory();this.notice="Memory settings saved.";break;
+        }
+        case "prepared": {
+          const id=ref(command.episodeId);
+          const job=await this.request("/v1/episodes/"+id);
+          const manifest=await this.request("/v1/episodes/"+id+"/manifest");
+          if(job.id!==id)throw new Error("Prepared episode receipt did not match.");
+          this.notice="Prepared episode: "+(str(job.status)||"Unknown status")+(manifest.output_video?" · export reported":"");
+          this.resultRefs=[...new Map([...this.resultRefs,{type:"episode" as const,id,status:str(job.status)}].map(r=>[r.type+":"+r.id,r])).values()];break;
+        }
+        case "episodes": {
+          if (typeof command.query!=="string" || command.query.length>200 || (command.cursor!==undefined&&!studioId(command.cursor))) throw new Error("Invalid episode search.");
+          const p=new URLSearchParams({limit:"20",q:command.query.trim()});
+          if(command.cursor) p.set("cursor",command.cursor);
+          const data=await this.request("/v1/studio/episodes?"+p);
+          const found=parseEpisodeList(data);
+          this.episodes=command.cursor?[...new Map([...(this.episodes??[]),...found].map(x=>[x.id,x])).values()].slice(0,100):found;
+          this.nextCursor=studioId(data.next_cursor)?data.next_cursor:undefined;
+          this.notice="Authorized cloud episodes loaded.";break;
+        }
+        case "analyze": {
+          const m=await this.manifest(command.episodeId);
+          const path="/v1/studio/episodes/"+encodeURIComponent(command.episodeId);
+          const a=await this.request(path+"/analysis");
+          let h:Json={};
+          try { h=await this.request(path+"/highlights"); } catch(error) { if(!this.signedIn)throw error; }
+          const fresh=await this.manifest(command.episodeId);
+          if(fresh.published_revision!==m.published_revision) throw new Error("Recording revision changed while loading. Refresh the episode.");
+          this.analysis=parseEpisodeAnalysis(command.episodeId,m,a,h);this.analysisSource=a;this.transcript=undefined;
+          this.notice="Existing episode evidence loaded. No new processing started.";break;
+        }
+        case "transcript-page": {
+          const a=this.analysis,source=this.analysisSource;
+          if(!a||!source||!hexId(command.parentId)||!a.transcriptParents.some(p=>p.id===command.parentId))throw new Error("Select a verified transcript source window first.");
+          const cursor=command.cursor??0;
+          if(!ticks(cursor)||(cursor!==0&&(this.transcript?.parentId!==command.parentId||this.transcript.nextCursor!==cursor)))throw new Error("Invalid transcript page cursor.");
+          const m=await this.manifest(a.id);
+          if(m.published_revision!==a.revision)throw new Error("Episode revision changed. Reload analysis.");
+          const page=await this.request("/v1/episodes/"+command.parentId+"/transcript?cursor="+cursor+"&limit=4");
+          if(page.episode_id!==command.parentId||!Array.isArray(page.pages))throw new Error("Transcript source mismatch.");
+          const incoming:CloudTranscriptState["rows"]=[];
+          let rejected=0,reused=0;
+          for(const value of page.pages){const mapped=mapVerifiedPage(source,command.parentId,value);if(!mapped){rejected++;continue;}incoming.push(...mapped.rows);if(mapped.reused)reused++;}
+          const fresh=await this.manifest(a.id);if(fresh.published_revision!==a.revision)throw new Error("Source revision changed while reading transcript.");
+          const prior=cursor>0?this.transcript:undefined;
+          const merged=mergeVerifiedTranscript(prior?.rows??[],incoming);
+          if(merged.length>100000)throw new Error("Transcript exceeds this client's retained page limit.");
+          this.transcript={episodeId:a.id,revision:a.revision,parentId:command.parentId,rows:merged,nextCursor:ticks(page.next_cursor)&&page.next_cursor>cursor?page.next_cursor:undefined,rejectedPages:(prior?.rejectedPages??0)+rejected,reusedPages:(prior?.reusedPages??0)+reused};
+          this.notice="Verified transcript page loaded; no new transcription requested.";break;
+        }
+        case "preferences": {
+          this.preferences=parsePreferences(await this.request("/v1/memories"));
+          this.notice="Approved backend preferences loaded.";break;
+        }
+        case "approve": {
+          if(this.pending||!this.plan||!this.conversation||!this.previous||!digest(command.hash)||command.hash!==this.plan.hash||!money(command.maxUsd)||command.maxUsd!==this.plan.estimatedUsd)throw new Error("Review the exact current plan and estimate first.");
+          if(!this.planSource&&!this.planUpload&&!this.planResult)throw new Error("Select an authorized recording or verified result and request a new production plan.");
+          await this.verifyPlanInputs();
+          if(this.execution && this.execution.status!=="approved")throw new Error("This plan already has a production receipt. Open its status.");
+          if(this.approval && (this.approval.hash!==command.hash || this.approval.cost!==command.maxUsd))throw new Error("An earlier approval needs reconciliation.");
+          if(this.planSource){const m=await this.manifest(this.planSource.id);if(m.published_revision!==this.planSource.revision)throw new Error("Recording changed since planning. Request a new plan.");}
+          const path="/v1/conversations/"+ref(this.conversation)+"/turns/"+ref(this.previous);
+          if(!this.approval?.id){
+            await this.refreshPolicy();
+            const current=await this.request(path);
+            const p=parsePlan(current,this.available,this.limit);
+            if(!p?.canApprove||p.hash!==command.hash||p.estimatedUsd!==command.maxUsd)throw new Error("Plan, operating policy or budget changed. Review a new plan.");
+            // Retain the same idempotency key across an ambiguous response. Never issue a second approval key.
+            this.approval??={hash:command.hash,key:randomUUID(),cost:command.maxUsd,source:this.planSource};
+            const a=await this.request(path+"/approve",{plan_hash:command.hash,max_usd:command.maxUsd,idempotency_key:this.approval.key});
+            this.approval.id=ref(a.id);
+          }
+          const id=this.approval?.id;
+          if(!id)throw new Error("No approval receipt. Check before retrying.");
+          await this.readExecution(id);
+          if(this.execution?.status==="approved"){
+            const work=mediaWorkStatus();
+            if(work.capturing>0||work.finalizing>0)throw new Error("Finish recording before starting approved processing.");
+            if(this.approval?.source){const m=await this.manifest(this.approval.source.id);if(m.published_revision!==this.approval.source.revision)throw new Error("Recording revision changed before execution.");}
+            if((await this.request("/v1/capabilities")).processing_window_open!==true)throw new Error("Processing admission is closed. Your approval reference is retained.");
+            await this.verifyPlanInputs();
+            await this.request(path+"/execute",{execution_id:id});
+            await this.readExecution(id);
+          }
+          break;
+        }
+        case "execution": {
+          const id=command.executionId??this.approval?.id??this.execution?.id;
+          if(!id)throw new Error("No production run selected.");
+          if(command.executionId && this.execution&&!terminalExecution(this.execution.status)&&command.executionId!==this.execution.id)throw new Error("Check the active run before switching.");
+          await this.readExecution(id); break;
+        }
+        case "control": {
+          if(!this.execution||!["cancel","resume"].includes(command.action))throw new Error("Select an authorized run.");
+          if(command.action==="resume"){await this.refreshPolicy();if(!this.available)throw new Error("Processing admission is closed.");}
+          const id=ref(this.execution.id);
+          await this.request("/v1/executions/"+id+"/"+command.action,{});
+          await this.readExecution(id);break;
+        }
+        case "clip": {
+          if(!this.execution||!["cancel","retry"].includes(command.action)||!this.execution.clips.some(x=>x.id===command.clipId)||!/^[1-5]$/.test(command.clipId))throw new Error("Select a valid reel.");
+          if(command.action==="retry"){await this.refreshPolicy();if(!this.available)throw new Error("Processing admission is closed.");}
+          const id=ref(this.execution.id);
+          await this.request("/v1/executions/"+id+"/clips/"+command.clipId+"/"+command.action,{});
+          await this.readExecution(id);break;
+        }
+        case "continuation": {
+          if(!this.continuation||this.pending||this.continuation.cid!==this.conversation)throw new Error("No follow-up plan is available.");
+          const next=this.continuation;
+          this.followedContinuations.add(next.id);
+          this.pending={text:"",key:randomUUID(),context:aiContext(undefined,true,[]),conversation:next.cid,turn:next.id,source:this.planSource,upload:this.planUpload,result:this.planResult};
+          this.plan=undefined;this.approval=undefined;this.execution=undefined;this.continuation=undefined;
+          await this.advance();break;
+        }
+        case "job-control": {
+          if(!jobId(command.jobId)||this.job?.id!==command.jobId||!["cancel","resume"].includes(command.action))throw new Error("Select an authorized result.");
+          if(command.action==="cancel"&&!["queued","running"].includes(this.job.status))throw new Error("This job cannot be cancelled.");
+          if(command.action==="resume"){if(!["failed","paused","cancelled"].includes(this.job.status)||!["production-export","reel-render","highlight-selection","quality-review","cold-open"].includes(this.job.operation))throw new Error("This job does not support resume.");await this.refreshPolicy();if(!this.available)throw new Error("Processing admission is closed.");}
+          await this.request("/v1/jobs/"+command.jobId+"/"+command.action,{});await this.readJob(command.jobId);break;
+        }
+        case "job": {await this.readJob(command.jobId);this.notice="Job details loaded.";break;}
+        case "preview": {
+          if(!jobId(command.jobId))throw new Error("Invalid media reference.");
+          const retained=this.messages.flatMap(m=>m.producer?.artifacts??[]).find(a=>a.jobId===command.jobId);
+          await this.readJob(command.jobId);
+          if(this.job?.status!=="succeeded"||(!retained&&!this.job.mediaVerified))throw new Error("Verified media readback is required for playback.");
+          const kind=retained?"video":this.job.mediaKind;if(!kind)throw new Error("No supported media result.");
+          const ticket=await this.request("/gateway/playback-ticket",{path:"/v1/jobs/"+command.jobId+"/artifacts/media"});
+          const grant=safePlaybackGrant(command.jobId,ticket,AI_GATEWAY,kind);
+          if(command.external){await shell.openExternal(grant.url);this.notice="Opened authorized media in browser.";}else{this.playback=grant;this.notice="Authorized preview ready.";}break;
+        }
+        case "turn-details": {
+          if(!this.conversation||!hexId(command.turnId)||!this.history.some(t=>t.id===command.turnId))throw new Error("Select an owned saved turn.");
+          const turn=await this.request("/v1/conversations/"+ref(this.conversation)+"/turns/"+ref(command.turnId));
+          if(turn.id!==command.turnId)throw new Error("Saved turn identity mismatch.");
+          const producer=parseProducerExtras(turn);
+          this.messages=this.messages.map(m=>m.role==="assistant"&&m.turnId===command.turnId?{...m,producer}:m);
+          this.notice="Saved response evidence loaded. Historical plans remain read-only.";break;
+        }
+        case "upload-choose": {this.assertIdle();await this.uploadClient.select();this.notice="Selected file hashed locally; nothing uploaded.";break;}
+        case "upload-begin": {this.assertIdle();await this.refreshPolicy();if(!this.available)throw new Error("Upload admission is closed.");await this.uploadClient.begin(command.resumeId);this.notice="Upload ready; continue transferring committed parts.";break;}
+        case "upload-next": {this.assertIdle();await this.uploadClient.next();this.notice=this.uploadClient.snapshot()?.status==="complete"?"Original upload verified.":"Upload part committed.";break;}
+        case "upload-abort": {await this.uploadClient.abort();this.notice="Upload aborted. Original file untouched.";break;}
+        case "knowledge-list": {this.knowledge=knowledgeList(await this.request("/v1/knowledge/sources"));this.notice="Knowledge library loaded.";break;}
+        case "knowledge-search": {
+          if(typeof command.query!=="string"||!command.query.trim()||command.query.length>400||new TextEncoder().encode(command.query).length>480)throw new Error("Enter a shorter search.");
+          this.matches=knowledgeMatches(await this.request("/v1/knowledge/query",{query:command.query.trim(),mode:"lexical",limit:4,idempotency_key:randomUUID()}));this.notice="Knowledge search complete.";break;
+        }
+        case "knowledge-read": {
+          const id=ref(command.id),result=obj((await this.request("/v1/knowledge/sources/"+id)).source);
+          if(result.id!==id||!ticks(result.revision)||typeof result.text!=="string")throw new Error("Source receipt is incomplete.");
+          this.knowledgeText={id,text:result.text.slice(0,16000),revision:result.revision,hasIntervals:Array.isArray(result.intervals)&&result.intervals.length>0};break;
+        }
+        case "knowledge-save": {
+          if(typeof command.title!=="string"||!command.title.trim()||command.title.length>160||typeof command.text!=="string"||!command.text.trim()||command.text.length>16000||!["podcast","brand","creative","research","performance","production","personal"].includes(command.collection))throw new Error("Invalid knowledge source.");
+          let prior:KnowledgeSource|undefined;
+          if(command.id){prior=this.knowledge?.find(x=>x.id===command.id&&x.revision===command.revision);if(!prior||this.knowledgeText?.id!==prior.id||this.knowledgeText.revision!==prior.revision||this.knowledgeText.hasIntervals)throw new Error("Refresh the exact untimestamped source revision first.");}
+          await this.refreshPolicy();if(!this.available||this.limit<=0)throw new Error("Knowledge indexing admission is closed.");
+          await this.request("/v1/knowledge/sources",{realm:"application",collection:command.collection,title:command.title.trim(),text:command.text,project:prior?.project??null,...(prior?{id:prior.id,expected_revision:prior.revision}:{}),idempotency_key:randomUUID()});
+          this.knowledge=knowledgeList(await this.request("/v1/knowledge/sources"));this.knowledgeText=undefined;this.notice="Knowledge source indexed.";break;
+        }
+        case "knowledge-delete": {
+          const id=ref(command.id);if(!this.knowledge?.some(x=>x.id===id&&x.revision===command.revision))throw new Error("Refresh source revision first.");
+          await this.request("/v1/knowledge/sources/"+id+"/delete",{expected_revision:command.revision});
+          this.knowledge=knowledgeList(await this.request("/v1/knowledge/sources"));this.matches=[];this.knowledgeText=undefined;this.notice="Knowledge source removed from retrieval.";break;
+        }
+        case "logout": {
+          try { if (this.signedIn) await this.call("/auth/logout", {}); }
+          finally { this.token = ""; this.expires = 0; this.signedIn = false; this.available = false; this.resetConversation(); this.clearAccount(); this.recent = []; await this.transport.clearStorageData({ storages: ["cookies"] }); }
+          this.notice = "Signed out."; break;
+        }
+        default: throw new Error("Unsupported AI command.");
+      }
+    } catch (error) { this.error=safeMessage(error);this.notice=this.error; }
+    finally { this.busy = false; }
+    return this.snapshot();
+  }
+  private async advance() {
+    const pending = this.pending;
+    if (!pending) return;
+    if (!pending.turn) {
+      const path = pending.conversation ? "/v1/conversations/" + ref(pending.conversation) + "/turns" : "/v1/conversations";
+      const result = await this.request(path,{ message: pending.text, context: pending.context, idempotency_key: pending.key, ...(pending.previous ? {previous_turn_id: ref(pending.previous)} : {}) });
+      const cid = ref(result.conversation_id ?? pending.conversation);
+      const tid = ref(result.id);
+      this.conversation = cid; pending.conversation = cid; pending.turn = tid; this.remember(cid);
+    }
+    const turn = await this.request("/v1/conversations/" + ref(pending.conversation) + "/turns/" + ref(pending.turn));
+    if (turn.status === "queued" || turn.status === "running") { this.notice = turn.status === "queued" ? "Waiting for the assistant…" : "Preparing your response…"; return; }
+    if (turn.status === "succeeded") {
+      this.previous = ref(turn.id ?? pending.turn);
+      this.editorial=parseEditorialEvidence(turn.editorial_review);
+      this.memorySources=[...new Set(rows(turn.memory_sources).filter(x=>hexId(x.turn_id)).map(x=>x.conversation_id).filter(hexId))].slice(0,4);
+      const producer=parseProducerExtras(turn);
+      this.messages.push({role:"assistant",text:str(turn.message)||"Response received.",producer,turnId:this.previous});
+      if(producer?.artifacts.length)this.resultRefs=[...new Map([...this.resultRefs,...producer.artifacts.map(a=>({type:"job" as const,id:a.jobId,status:"succeeded"}))].map(r=>[r.type+":"+r.id,r])).values()];
+      this.planSource=pending.source;this.planUpload=pending.upload;this.planResult=pending.result;
+      this.restoredEpisodeId=pending.source?.id??this.restoredEpisodeId;
+      const proposed=parsePlan(turn,this.available,this.limit);
+      this.plan=proposed?{...proposed,canApprove:!!(pending.source||pending.upload||pending.result)&&proposed.canApprove}:undefined;
+      this.notice = this.plan ? "Proposal ready. No media operation has been executed." : "Response complete.";
+      this.pending = undefined;
+    } else if (["failed","cancelled","partial"].includes(str(turn.status))) {
+      this.notice = "Assistant request " + str(turn.status) + ". No media operation was authorized here.";
+      if (str(turn.message)) this.messages.push({role:"assistant",text:str(turn.message)});
+      this.pending = undefined;
+    } else { throw new Error("Unknown AI request status. Check the request again."); }
+  }
+}
+const windows = new Map<number, DesktopAi>();
+export function registerStudioAiWindow(contents: WebContents) {
+  const id = contents.id;
+  // Construct the client only when the assistant is first used.
+  contents.once("destroyed", () => { const client = windows.get(id); windows.delete(id); if (client) void client.dispose(); trusted.delete(id); });
+  trusted.add(id);
+}
+const trusted = new Set<number>();
+export function installStudioAiIpc() {
+  ipcMain.handle("studio-ai:command", async (event, command: StudioAiCommand) => {
+    const url = event.senderFrame?.url ?? "";
+    if (!trusted.has(event.sender.id) || event.senderFrame !== event.sender.mainFrame || !(url.startsWith("file:") && /\/renderer\/index\.html(?:[?#]|$)/.test(url) || /^http:\/\/127\.0\.0\.1:5173(?:\/|$)/.test(url))) throw new Error("AI is available only inside the Studio window.");
+    if (!command || typeof command !== "object" || !["status","refresh","poll","new","logout","login","send","reopen","episodes","analyze","preferences","approve","execution","control","clip","job","preview","chats","history-more","history-change","memory","memory-change","prepared","continuation","job-control","turn-details","knowledge-list","knowledge-search","knowledge-read","knowledge-save","knowledge-delete","upload-choose","upload-begin","upload-next","upload-abort","transcript-page"].includes(command.type)) throw new Error("Invalid AI command.");
+    let client = windows.get(event.sender.id);
+    if (!client) { client = new DesktopAi(); windows.set(event.sender.id,client); }
+    return client.run(command);
+  });
+}
