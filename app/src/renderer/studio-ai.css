@@ -51,3 +51,54 @@
 .studio-ai-projects button,.studio-ai-card > button { margin:5px 6px 0 0; }
 .studio-ai-projects > label { margin-top:8px; }
 @media(max-width:700px){.studio-ai-coverage { grid-template-columns:1fr; }}
+
+/* Compact assistant: normal-flow composer and optional drawers, no overlay over the conversation. */
+.studio-ai-view.studio-ai-compact{max-width:820px;display:flex;flex-direction:column;gap:12px;margin:0 auto;padding:0;min-height:0;min-width:0}
+.studio-ai-top{display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--color-border);padding:0 0 10px}
+.studio-ai-top h2{font-family:var(--font-heading);font-size:22px;line-height:1.15;margin:0 0 3px}
+.studio-ai-top-actions,.studio-ai-shortcuts,.studio-ai-inline{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.studio-ai-shortcuts{gap:6px}
+.studio-ai-compact button,.studio-ai-compact input,.studio-ai-compact select{font-size:12px;min-height:32px}
+.studio-ai-compact button{padding:6px 10px;border-radius:8px}
+.studio-ai-compact button[aria-expanded="true"],.studio-ai-compact button[aria-current="true"],.studio-ai-compact button[aria-pressed="true"]{background:color-mix(in srgb,var(--color-primary) 13%,var(--color-surface));border-color:var(--color-accent);color:var(--color-text)}
+.studio-ai-source{flex:1;min-width:100px;color:var(--color-mutedText);font-size:12px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.studio-ai-drawer{display:grid;gap:8px;min-width:0;max-height:36vh;overflow:auto;border:1px solid var(--color-border);border-radius:10px;padding:12px;background:var(--color-surface)}
+.studio-ai-drawer p{font-size:12px;line-height:1.45;margin:3px 0}
+.studio-ai-inline input[type="search"],.studio-ai-inline input:not([type]){flex:1;min-width:100px}
+.studio-ai-history-row{display:flex;gap:8px;align-items:center;min-width:0;border-bottom:1px solid var(--color-border);padding:4px 0}
+.studio-ai-history-title{flex:1;text-align:left;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.studio-ai-history-title small{margin-left:8px;color:var(--color-mutedText)}
+.studio-ai-checkbox{display:flex!important;flex-direction:row!important;align-items:center;gap:6px;font-size:12px;min-width:0}
+.studio-ai-checkbox input{min-height:auto;width:14px;height:14px;accent-color:var(--color-primary)}
+.studio-ai-memory-form{display:grid;gap:8px}
+.studio-ai-memory-form>label:not(.studio-ai-checkbox){display:grid;gap:4px;font-size:12px}
+.studio-ai-signin,.studio-ai-welcome{padding:26px 8px;text-align:center}
+.studio-ai-signin h3,.studio-ai-welcome h3{font-family:var(--font-heading);font-size:24px;font-weight:400;margin:0 0 8px}
+.studio-ai-signin p,.studio-ai-welcome p{font-size:13px;color:var(--color-mutedText)}
+.studio-ai-signin .studio-ai-inline,.studio-ai-welcome .studio-ai-inline{justify-content:center}
+.studio-ai-compact .studio-ai-thread{max-height:clamp(230px,54vh,630px);min-height:200px;padding:8px 2px;display:flex;flex-direction:column;gap:16px;overflow:auto;overscroll-behavior:contain}
+.studio-ai-compact .studio-ai-message{max-width:100%;width:fit-content;margin:0;border:0;border-radius:0;padding:0;background:transparent}
+.studio-ai-compact .studio-ai-message.user{align-self:flex-end;max-width:min(88%,560px);padding:10px 14px;border:1px solid var(--color-border);border-radius:14px;background:color-mix(in srgb,var(--color-primary) 12%,var(--color-surface))}
+.studio-ai-compact .studio-ai-message strong{font-size:11px;color:var(--color-mutedText)}
+.studio-ai-compact .studio-ai-message p{font-size:14px;line-height:1.6;margin:5px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.studio-ai-compact .studio-ai-production{gap:10px}
+.studio-ai-compact .studio-ai-card{padding:11px;border-radius:10px;background:var(--color-surface)}
+.studio-ai-compact .studio-ai-card-heading h3{font-family:var(--font-body);font-weight:600;font-size:14px;margin:0}
+.studio-ai-evidence summary,.studio-ai-compact details>summary{font-size:12px;cursor:pointer}
+.studio-ai-compact .studio-ai-card p{font-size:12px;margin:5px 0}
+.studio-ai-counts{display:flex;gap:10px;flex-wrap:wrap;font-size:11px;color:var(--color-mutedText);margin:8px 0}
+.studio-ai-counts strong{color:var(--color-text)}
+.studio-ai-status{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--color-mutedText)}
+.studio-ai-status[role="alert"]{color:var(--color-text);border-left:2px solid var(--color-accent);padding-left:8px}
+.studio-ai-compact .studio-ai-composer{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:14px;background:var(--color-surface);position:static}
+.studio-ai-compact .studio-ai-composer textarea{min-height:35px;max-height:116px;height:auto;resize:none;overflow:auto;background:transparent;border:0;padding:7px 4px;box-shadow:none;font-size:14px;line-height:1.45}
+.studio-ai-composer-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:32px}
+.studio-ai-composer-footer .studio-ai-context{flex:1;min-width:0;color:var(--color-mutedText);overflow:hidden}
+.studio-ai-compact .studio-ai-send{margin-left:auto;min-width:33px;width:33px;height:33px;min-height:33px;border-radius:50%;padding:0;font-size:19px;display:grid;place-items:center}
+.studio-ai-compact .studio-ai-local{max-height:48vh;overflow:auto}
+.studio-ai-track-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:6px;margin:8px 0}
+.studio-ai-track-list button{display:grid;text-align:left;gap:3px}
+.studio-ai-track-list small{font-size:10px;color:var(--color-mutedText)}
+.studio-ai-local video,.studio-ai-local audio{display:block;width:100%;max-height:260px;margin:8px 0;border-radius:8px;background:var(--color-background)}
+.studio-ai-compact :focus-visible{outline:2px solid var(--color-accent);outline-offset:2px}
+@media(max-width:700px){.studio-ai-compact .studio-ai-thread{max-height:45vh}.studio-ai-source{text-align:left;flex-basis:100%}.studio-ai-drawer{max-height:33vh}}

@@ -334,3 +334,12 @@ body[data-studio-theme="what-about-it"] {
   & .popout-panel-frame :is(input,select,textarea) { background: var(--color-background); color: var(--color-text); border-color: var(--color-border); }
   & .review-workspace-menu > summary { border-color: var(--color-border); }
 }
+
+/* Shared polish from the website: quiet chrome and a recognizable collapsed monogram. */
+body[data-studio-theme="what-about-it"]{
+  & .studio-shell.sidebar-collapsed .sidebar .brand-badge{font-size:0;background:var(--color-surface) url("/whataboutit-brand-favicon.png") center/contain no-repeat;}
+  & main.studio-shell .sidebar .nav-stack button:hover:not(:disabled){background:color-mix(in srgb,var(--color-primary) 9%,var(--color-surface));}
+  & main.studio-shell .sidebar .nav-stack button[aria-current="page"]{box-shadow:inset 2px 0 var(--color-primary);}
+  & .studio-shell :is(button,input,textarea,select,summary):focus-visible{outline:2px solid var(--color-accent);outline-offset:2px;}
+  & .studio-shell :is(.modal,.dialog,.tooltip){border-color:var(--color-border);}
+}
