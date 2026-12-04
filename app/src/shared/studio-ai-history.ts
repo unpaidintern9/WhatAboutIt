@@ -6,7 +6,7 @@ export type AiHistoryTurn = {
   id: string; status: string; user?: string; assistant?: string;
   studioEpisodeId?: string; resultRefs: AiResultReference[]; memorySources: string[];
 };
-export type AiMemorySettings = { enabled: boolean; revision: number; retentionDays: number | null; indexed?: number; eligible?: number };
+export type AiMemorySettings = { enabled: boolean; revision: number; retentionDays: number | null; indexed?: number; eligible?: number; partial?:number;optedOut?:number;chunks?:number;capacity?:number };
 export function historyCursor(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 && value.length <= 300 ? value : undefined;
 }
@@ -45,7 +45,7 @@ export function parseHistoryPage(id: string, value: unknown) {
 export function parseMemorySettings(value: unknown,index: unknown={}): AiMemorySettings {
   const v=record(value), i=record(index);
   if (!ticks(v.revision) || ![true,false,0,1].includes(v.historical_enabled as boolean|number) || (v.retention_days!==null && v.retention_days!==undefined && (!ticks(v.retention_days)||v.retention_days<1||v.retention_days>3650))) throw new Error("Invalid memory settings response.");
-  return {enabled:v.historical_enabled===true||v.historical_enabled===1,revision:v.revision,retentionDays:ticks(v.retention_days)?v.retention_days:null,indexed:ticks(i.indexed_turns)?i.indexed_turns:undefined,eligible:ticks(i.eligible_turns)?i.eligible_turns:undefined};
+  return {enabled:v.historical_enabled===true||v.historical_enabled===1,revision:v.revision,retentionDays:ticks(v.retention_days)?v.retention_days:null,indexed:ticks(i.indexed_turns)?i.indexed_turns:undefined,eligible:ticks(i.eligible_turns)?i.eligible_turns:undefined,partial:ticks(i.partial_turns)?i.partial_turns:undefined,optedOut:ticks(i.opted_out_turns)?i.opted_out_turns:undefined,chunks:ticks(i.chunks)?i.chunks:undefined,capacity:ticks(i.capacity_all_collections)?i.capacity_all_collections:undefined};
 }
 export function validRetention(value: unknown): value is number {
   return ticks(value)&&value>=1&&value<=3650;

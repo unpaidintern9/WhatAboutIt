@@ -2,7 +2,8 @@
 import type { AiEpisode, AiEpisodeAnalysis, AiPlan, AiExecution, AiJob, AiPreference } from "./studio-ai-production";
 import type { AiChatSummary, AiHistoryTurn, AiMemorySettings, AiResultReference } from "./studio-ai-history";
 import type { EditorialEvidence, ProductionEvidence } from "./studio-ai-evidence";
-export type StudioAiMessage = { role: "user" | "assistant"; text: string };
+import type { ProducerExtras, PlaybackGrant, KnowledgeSource, KnowledgeMatch } from "./studio-ai-producer";
+export type StudioAiMessage = { role: "user" | "assistant"; text: string; producer?: ProducerExtras; turnId?:string };
 export type StudioAiSnapshot = {
   signedIn: boolean;
   available: boolean;
@@ -35,11 +36,17 @@ export type StudioAiSnapshot = {
   editorial?: EditorialEvidence;
   quality?: ProductionEvidence;
   continuationReady?: boolean;
+  playback?:PlaybackGrant;
+  knowledge?:KnowledgeSource[];
+  knowledgeMatches?:KnowledgeMatch[];
+  knowledgeText?:{id:string;text:string;revision:number;hasIntervals:boolean};
+  capabilities?:string[];
+  selectedResult?:string;
 };
 export type StudioAiCommand =
   | { type: "status" | "refresh" | "poll" | "new" | "logout" }
   | { type: "login"; code: string }
-  | { type: "send"; message: string; episodeId?: string }
+  | { type: "send"; message: string; episodeId?: string; indexable?:boolean; resultId?:string }
   | { type: "reopen"; conversationId: string }
   | { type: "episodes"; query: string; cursor?: string }
   | { type: "analyze"; episodeId: string }
@@ -48,7 +55,13 @@ export type StudioAiCommand =
   | { type: "control"; action: "cancel" | "resume" }
   | { type: "clip"; clipId: string; action: "cancel" | "retry" }
   | { type: "job"; jobId: string }
-  | { type: "preview"; jobId: string }
+  | { type: "preview"; jobId: string; external?:boolean }
+  | {type:"turn-details";turnId:string}
+  | {type:"knowledge-list"}
+  | {type:"knowledge-search";query:string}
+  | {type:"knowledge-read";id:string}
+  | {type:"knowledge-save";title:string;collection:string;text:string;id?:string;revision?:number}
+  | {type:"knowledge-delete";id:string;revision:number}
   | { type: "preferences" }
   | { type: "chats"; query: string; archived: boolean; cursor?: string }
   | { type: "history-more" }
@@ -61,7 +74,7 @@ export type StudioAiCommand =
 export const AI_GATEWAY = "https://whataboutit-ai-gateway.whataboutit-collab.workers.dev";
 export const validAiReference = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{32}$/.test(value);
 export const validStudioEpisode = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{1,180}$/.test(value);
-export function aiContext(episodeId: string | undefined, inherited: boolean, _history: StudioAiMessage[]) {
+export function aiContext(episodeId: string | undefined, inherited: boolean, _history: StudioAiMessage[], indexable=true, resultId?:string) {
   // Current gateway resolves durable history itself. Never resend old chat text or replace inherited context with an empty object.
-  return { ...(episodeId ? { project:{episode_id:null,studio_episode_id:episodeId,audio_upload_ids:[],job_ids:[]} } : inherited ? {} : {project:{episode_id:null,studio_episode_id:null,audio_upload_ids:[],job_ids:[]}}),approved_preferences:{} };
+  return { ...(resultId?{project:{episode_id:null,studio_episode_id:null,audio_upload_ids:[],job_ids:[resultId]}}:episodeId ? { project:{episode_id:null,studio_episode_id:episodeId,audio_upload_ids:[],job_ids:[]} } : inherited ? {} : {project:{episode_id:null,studio_episode_id:null,audio_upload_ids:[],job_ids:[]}}),approved_preferences:{},...(!indexable?{memory:{indexable:false}}:{}) };
 }

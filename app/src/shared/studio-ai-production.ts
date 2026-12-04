@@ -35,6 +35,8 @@ export function approvalLimit(_account: unknown, policy: unknown, now = Date.now
 export function parsePlan(turn: unknown, available: boolean, limit: number): AiPlan | undefined {
   const t = record(turn), p = record(t.plan), actions = rows(p.actions);
   if (!actions.length) return undefined;
+  const intent=record(t.producer_intent).intent;
+  if((t.producer_intent!=null&&intent!=="production"&&intent!=="revision")||(t.execution_status!==undefined&&t.execution_status!=="awaiting_approval")||["discussion_only_never_execution","no_processing_proposed","read_only_studio_discovery"].includes(string(p.authorization))||actions.some(a=>typeof a.tool_id!=="string"||!a.tool_id))return undefined;
   const hash = digest(t.plan_hash) ? t.plan_hash : "";
   const estimatedUsd = money(p.estimated_usd) ? p.estimated_usd : undefined;
   const missing = Array.isArray(p.missing_inputs) ? p.missing_inputs.map(x => typeof x === "string" ? x : "Required input") : [];
