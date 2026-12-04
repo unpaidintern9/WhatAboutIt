@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import {dialog,type WebContents,BrowserWindow} from "electron";
+import {buildLocalModelContext,parseLocalModelSuggestion,type LocalModelContext} from "../shared/studio-ai-model-suggestions";
 import {getEpisodesRoot} from "./config-service";
 import {mediaWorkStatus} from "./media-work-scheduler";
 import {withLocalProjectSave} from "./local-project-save";
@@ -99,6 +100,22 @@ export class LocalStudio26Session {
  }
  private checkCoverage(media:ReviewMediaInventory,plan:LocalPlanReview["plan"]){
   for(const op of plan.operations){if(op.kind!=="camera")continue;const a=media.cameras.find(x=>x.id===op.asset_id);if(!a?.durationMs||op.end_ticks>a.durationMs*90)throw new Error("Selected camera does not cover the full requested interval.");}
+ }
+ async modelContext(episodeId:string,expected:string,question:string,range?:{startMs:number;endMs:number}){
+  const {draft,before}=await this.attest(episodeId,expected);
+  const context=buildLocalModelContext(before,draft,question,randomUUID(),range);
+  const win=BrowserWindow.fromWebContents(this.contents);
+  if(!win||win.isDestroyed())throw Error("Studio window unavailable.");
+  const answer=await dialog.showMessageBox(win,{type:"question",title:"Share selected context with Studio AI",message:"Send this exact text and track metadata to the shared AI?",detail:"The service saves the conversation. Historical recall is excluded by default. No source files, paths or hashes are sent. This does not approve any edit or render.\n\n"+context.prompt,buttons:["Cancel","Send for suggestion"],defaultId:0,cancelId:0,noLink:true});
+  if(answer.response!==1)throw Error("Context sharing cancelled.");
+  const fresh=await this.attest(episodeId,expected);
+  if(fresh.draft.source_revision!==draft.source_revision)throw Error("Sources changed before sharing. Prepare again.");
+  return {context,sourceRevision:draft.source_revision};
+ }
+ async prepareModelResult(episodeId:string,expected:string,sourceRevision:string,context:LocalModelContext,response:string,owner:string){
+  const ops=parseLocalModelSuggestion(response,context);
+  await this.prepare(episodeId,expected,ops,false,owner);
+  if(this.pending?.review.draft.source_revision!==sourceRevision){this.clear();throw Error("Local source changed while the assistant was reasoning.");}
  }
  async prepare(episodeId:string,expected:string,operations:unknown,allowQuantization:boolean,owner:string){
   this.clear();

@@ -37,6 +37,32 @@ describe("Sprint 26 native source and saved-draft attestation",()=>{
   await session.confirmSaved(review.plan_hash,"owner");expect(session.snapshot().localReceipt).toMatchObject({save_status:"SAVED",owner_approved:false,quality_status:"EDITORIAL_REVIEW_REQUIRED",undo_reference:localUndoReference(auth.undo_reference)});
   expect(await fs.readFile(original,"utf8")).toBe("native fixture bytes");
  });
+ it("converts consented structured model suggestions into actual native saved timeline edits",async()=>{
+  const expected=draftIdentity(draft);
+  const p=await session.modelContext("ep",expected,"Remove the selected part",{startMs:1000,endMs:2000});
+  expect(p.context.prompt).not.toContain(original);expect(p.context.prompt).not.toContain(p.sourceRevision);
+  const text=JSON.stringify({schema:"studio.local-suggestion.v1",nonce:p.context.nonce,operations:[{kind:"cut",ref:"selection",reason:"Review selected part"}]});
+  await session.prepareModelResult("ep",expected,p.sourceRevision,p.context,text,"owner");
+  const review=session.snapshot().localReview!;
+  expect(review.execution_authorized).toBe(false);expect(review.plan.operations[0]).toMatchObject({kind:"cut",start_ticks:90000,end_ticks:180000});
+  await session.approve(review.id,review.plan_hash,"owner");
+  const auth=session.snapshot().localAuthorization!;
+  const next=applyStudioPlan(draft,review.draft,review.plan,false,auth.approved_at);
+  expect(next.version).toBe(draft.version+1);
+  await fs.writeFile(path.join(folder,"Session","draft-timeline.json"),JSON.stringify(next));
+  await session.confirmSaved(review.plan_hash,"owner");expect(session.snapshot().localReceipt?.save_status).toBe("SAVED");
+  expect(await fs.readFile(original,"utf8")).toBe("native fixture bytes");
+ });
+ it("does not share context without consent or accept changed sources after a model reply",async()=>{
+  const expected=draftIdentity(draft);mocks.response=0;
+  await expect(session.modelContext("ep",expected,"Review",{startMs:1000,endMs:2000})).rejects.toThrow("cancelled");
+  mocks.response=1;
+  const p=await session.modelContext("ep",expected,"Review",{startMs:1000,endMs:2000});
+  await fs.writeFile(original,"different bytes");
+  const reply=JSON.stringify({schema:"studio.local-suggestion.v1",nonce:p.context.nonce,operations:[{kind:"cut",ref:"selection",reason:"Review"}]});
+  await expect(session.prepareModelResult("ep",expected,p.sourceRevision,p.context,reply,"owner")).rejects.toThrow();
+  expect(session.snapshot().localReview).toBeUndefined();
+ });
  it("withholds a saved receipt if original bytes changed after native approval",async()=>{
   await session.prepare("ep",draftIdentity(draft),ops,false,"owner");const r=session.snapshot().localReview!;
   await session.approve(r.id,r.plan_hash,"owner");const auth=session.snapshot().localAuthorization!;

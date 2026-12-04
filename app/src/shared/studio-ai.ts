@@ -11,6 +11,7 @@ import type {StudioPolicyState} from "./studio-ai-policy";
 export type StudioAiMessage = { role: "user" | "assistant"; text: string; producer?: ProducerExtras; turnId?:string };
 export type StudioAiSnapshot = {
   signedIn: boolean;
+  localModelPending?:boolean;
   available: boolean;
   mediaAvailable?:boolean;
   policyState?:StudioPolicyState;
@@ -79,6 +80,9 @@ export type StudioAiCommand =
   | {type:"turn-details";turnId:string}
   | {type:"transcript-page";parentId:string;cursor?:number}
   | {type:"editing-contract"}
+  | {type:"local-model-start";episodeId:string;expectedIdentity:string;question:string;range?:{startMs:number;endMs:number}}
+  | {type:"local-model-poll"}
+  | {type:"local-model-discard"}
   | {type:"local-plan-prepare";episodeId:string;expectedIdentity:string;operations:unknown;allowQuantization:boolean}
   | {type:"local-plan-approve";id:string;hash:string}
   | {type:"local-plan-confirm-save";hash:string}
@@ -88,6 +92,7 @@ export type StudioAiCommand =
   | {type:"reel-render";id:string;hash:string}
   | {type:"reel-cancel"}
   | {type:"reel-open";id:string}
+  | {type:"reel-history";episodeId:string}
   | {type:"upload-choose"}
   | {type:"upload-begin";resumeId?:string}
   | {type:"upload-next"}

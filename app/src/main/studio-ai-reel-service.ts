@@ -9,6 +9,7 @@ import type {ReelRequest,ReelSource,ReelPlan,ReelReceipt} from "../shared/studio
 import {validateReelRequest,validateReelCoverage,rmsWindows,planReelShots,reelCaptions,reelAss,reelRenderArgs,reelRangeAvailable} from "../shared/studio-ai-reel";
 import {stableJson} from "../shared/studio-ai-v26";
 import {parseReelAudio,compareReelAudio} from "../shared/studio-ai-output-audio";
+import {localReelId,storeReelReceipt,recoverReelMetadata} from "../shared/studio-ai-reel-history";
 import {getTimelineKeepRanges} from "../shared/timeline";
 import {captionEditorialReview} from "../shared/vendor/studio-sprint27/production-captions.mjs";
 import {episodeRoot,readSaved,hashAsset,safeFile,child,idle} from "./studio-ai-local-v26";
@@ -135,14 +136,53 @@ export class StudioReelSession{
     const readback=await hashReelFile(final,signal);if(verification.sha256!==readback.sha256||verification.bytes!==readback.bytes)throw Error("Final reel readback mismatch.");
     const audioAssessment=compareReelAudio(verification.audioAssessment,request.priorReelId?this.outputs.get(request.priorReelId)?.receipt.audioAssessment:undefined);
     const receipt:ReelReceipt={id:plan.id,audioAssessment,episodeId:plan.episodeId,planHash,sha256:readback.sha256,bytes:readback.bytes,width:1080,height:1920,fps:30,durationMs:plan.endMs-plan.startMs,playbackUrl:mediaFilePlaybackUrl(final),qualityStatus:"EDITORIAL_REVIEW_REQUIRED",technicalStatus:"TECHNICALLY_VERIFIED",ownerApproved:false,audio:plan.audio,shotCount:plan.shots.length,captionCount:plan.captions.length,revisionSource:{draftVersion:plan.draftVersion,sourceRevision:plan.sourceRevision,startMs:plan.startMs,endMs:plan.endMs,cameraA:plan.cameraA,cameraB:plan.cameraB,micA:plan.micA,micB:plan.micB,wideCamera:plan.wideCamera,mode:plan.mode,captions:request.captions,captionSize:plan.captionSize},...(plan.priorReelId?{priorReelId:plan.priorReelId}:{})};
-    await fs.writeFile(path.join(folder,"reel-receipt.json"),JSON.stringify({plan,receipt:{...receipt,playbackUrl:undefined}},null,2),{encoding:"utf8",flag:"wx"});
     await readSaved(bound.root,plan.episodeId,request.expectedIdentity);idle(signal);
     if(this.pending!==pending||this.inventory()?.episodeId!==plan.episodeId)throw Error("Reel approval or Review episode changed before publication.");
+    const receiptTemp=path.join(folder,".receipt.tmp");
+    await fs.writeFile(receiptTemp,JSON.stringify(storeReelReceipt(hash("local-reel-owner-v2:"+owner),plan,receipt),null,2),{encoding:"utf8",flag:"wx",mode:0o600});
+    idle(signal);await fs.rename(receiptTemp,path.join(folder,"reel-receipt.json"));
     this.outputs.set(plan.id,{root:bound.root,file:final,owner,receipt});
     while(this.outputs.size>8){const oldest=this.outputs.keys().next().value;if(oldest===undefined)break;this.outputs.delete(oldest);}
     this.pending=undefined;published=true;
    }finally{if(!published){const stat=await fs.lstat(folder).catch(()=>undefined);if(stat?.isDirectory()&&!stat.isSymbolicLink()&&child(bound.root,folder)&&path.relative(folder,await fs.realpath(folder))==="")await fs.rm(folder,{recursive:true,force:true});}}
   });
  }
- async open(id:string,owner:string){const o=this.outputs.get(id);if(!o||o.receipt.id!==id||o.owner!==owner||this.inventory()?.episodeId!==o.receipt.episodeId)throw Error("Select the current verified reel.");shell.showItemInFolder(await safeFile(o.root,o.file));}
+ async restore(episodeId:string,owner:string){
+  const media=this.inventory();if(!media||media.episodeId!==episodeId)throw Error("Open the local episode first.");
+  return this.work("preparing",async signal=>{
+   const root=await episodeRoot(episodeId),exports=path.join(root,"Exports");
+   if(path.relative(root,await fs.realpath(media.episodeFolder))!=="")throw Error("Review source folder changed.");
+   const stat=await fs.lstat(exports).catch(e=>{if((e as NodeJS.ErrnoException).code==="ENOENT")return undefined;throw e;});
+   if(!stat)return {restored:0,held:0};
+   if(!stat.isDirectory()||stat.isSymbolicLink()||path.relative(exports,await fs.realpath(exports))!=="")throw Error("Unsafe export directory.");
+   const entries=(await fs.readdir(exports,{withFileTypes:true})).filter(e=>e.isDirectory()&&!e.isSymbolicLink()&&e.name.startsWith("AI Reel ")&&localReelId(e.name.slice(8)));
+   if(entries.length>256)throw Error("Too many export folders for bounded recovery. Use the existing export library.");
+   const sorted=await Promise.all(entries.map(async e=>({name:e.name,mtime:(await fs.lstat(path.join(exports,e.name))).mtimeMs})));
+   const tools=await requireMediaTools(),next=new Map<string,{root:string;file:string;owner:string;receipt:ReelReceipt}>();let held=0;
+   for(const e of sorted.sort((a,b)=>b.mtime-a.mtime).slice(0,8).reverse()){
+    idle(signal);if(this.inventory()?.episodeId!==episodeId)throw Error("Review episode changed.");
+    try{
+     const id=e.name.slice(8),folder=path.join(exports,e.name);
+     const rp=await safeFile(root,path.join(folder,"reel-receipt.json"));
+     if((await fs.stat(rp)).size>2*1024*1024)throw Error("Receipt exceeds recovery bound.");
+     const data=recoverReelMetadata(JSON.parse(await fs.readFile(rp,"utf8")),hash("local-reel-owner-v2:"+owner),episodeId,id,hash);
+     const file=await safeFile(root,path.join(folder,"reel.mp4"));
+     const checked=await verifyReelOutput(file,data.receipt.durationMs,tools,signal);
+     if(checked.sha256!==data.receipt.sha256||checked.bytes!==data.receipt.bytes)throw Error("Saved output no longer matches its receipt.");
+     next.set(id,{root,file,owner,receipt:{...data.receipt,playbackUrl:mediaFilePlaybackUrl(file),audioAssessment:checked.audioAssessment}});
+    }catch{idle(signal);held++;}
+   }
+   idle(signal);if(this.inventory()?.episodeId!==episodeId)throw Error("Review episode changed.");
+   for(const [id,o] of this.outputs)if(o.receipt.episodeId===episodeId)this.outputs.delete(id);
+   for(const [id,o] of next)this.outputs.set(id,o);
+   while(this.outputs.size>8){const oldest=this.outputs.keys().next().value;if(oldest===undefined)break;this.outputs.delete(oldest);}
+   return {restored:next.size,held};
+  });
+ }
+ async open(id:string,owner:string){
+  const o=this.outputs.get(id);if(!o||o.receipt.id!==id||o.owner!==owner||this.inventory()?.episodeId!==o.receipt.episodeId)throw Error("Select the current verified reel.");
+  const file=await safeFile(o.root,o.file),readback=await hashReelFile(file,this.lifetime);
+  if(readback.sha256!==o.receipt.sha256||readback.bytes!==o.receipt.bytes)throw Error("Export changed after verification.");
+  shell.showItemInFolder(file);
+ }
 }
