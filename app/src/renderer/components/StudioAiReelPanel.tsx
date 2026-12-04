@@ -26,7 +26,7 @@ export function StudioAiReelPanel({tools,invoke,directInvoke,signedIn,initialReq
  useEffect(()=>{
   if(!signedIn||!directInvoke){setHistory([]);setReceipt(undefined);return;}
   const g=epoch.current,episodeId=tools.episode?.id;
-  void directInvoke({type:"status"}).then(s=>{if(live.current&&g===epoch.current){setHistory((s?.reelReceipts??[]).filter(r=>r.episodeId===episodeId));setRankPending(!!s?.reelRankPending);if(s?.reelRanking?.episodeId===episodeId)setRanking(s.reelRanking);}}).catch(()=>undefined);
+  void directInvoke({type:"status"}).then(s=>{if(live.current&&g===epoch.current){setHistory((s?.reelReceipts??[]).filter(r=>r.episodeId===episodeId));setRankPending(!!s?.reelRankPending);const ranked=s?.reelRanking;setRanking(ranked&&ranked.episodeId===episodeId?ranked:undefined);}}).catch(()=>undefined);
  },[signedIn,directInvoke,tools.episode?.id]);
  useEffect(()=>{if(!busy||!directInvoke)return;const timer=window.setInterval(()=>{void directInvoke({type:"status"}).then(s=>{if(live.current)setProgress(s?.reelProgress);}).catch(()=>undefined);},900);return()=>window.clearInterval(timer);},[busy,directInvoke]);
  function change(fn:()=>void){fn();setBatch(undefined);setPlan(undefined);setReceipt(undefined);setNotice("");}
