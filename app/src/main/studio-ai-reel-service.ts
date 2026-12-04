@@ -50,7 +50,7 @@ export class StudioReelSession{
  snapshot(){
   const episodeId=this.inventory()?.episodeId;
   const receipts=[...this.outputs.values()].filter(o=>o.receipt.episodeId===episodeId).map(o=>o.receipt).reverse();
-  return {reelPlan:this.pending?.plan.episodeId===episodeId?this.pending?.plan:undefined,reelReceipt:receipts[0],reelReceipts:receipts,reelBatch:this.batch?.review.episodeId===episodeId?this.batch.review:undefined,reelProgress:this.status};
+  return {reelPlan:this.pending?.plan.episodeId===episodeId?this.pending?.plan:undefined,reelReceipt:receipts[0],reelReceipts:receipts,reelBatch:this.batch?.review.episodeId===episodeId?this.batch?.review:undefined,reelProgress:this.status};
  }
  clear(){this.cancel();this.pending=undefined;this.batch=undefined;this.outputs.clear();}
  cancel(){this.controller?.abort(new Error("Reel processing cancelled."));}
