@@ -32,7 +32,7 @@ export type AiJob = { id: string; operation: string; status: string; text: strin
 export type AiPreference = { category: string; summary: string };
 export function approvalLimit(_account: unknown, policy: unknown, now = Date.now()) {
   const g=record(record(policy).owner_trial), limits=record(g.limits);
-  if (g.state!=="approved" || !(Date.parse(string(g.expires_at))>now) || !money(limits.aggregate_usd) || !money(limits.per_job_usd) || !money(g.spent_estimate_usd) || !money(g.reserved_estimate_usd)) return 0;
+  if ((g.budget_relationship!==undefined&&g.budget_relationship!=="own_grant")||g.assistant_execution_available===false||g.state!=="approved" || !(Date.parse(string(g.expires_at))>now) || !money(limits.aggregate_usd) || !money(limits.per_job_usd) || !money(g.spent_estimate_usd) || !money(g.reserved_estimate_usd)) return 0;
   return Math.max(0,Math.min(limits.per_job_usd,limits.aggregate_usd-g.spent_estimate_usd-g.reserved_estimate_usd));
 }
 export function parsePlan(turn: unknown, available: boolean, limit: number): AiPlan | undefined {

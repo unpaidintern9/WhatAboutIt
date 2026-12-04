@@ -121,7 +121,7 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
   const canSend=outgoing.length<=4000&&!!state?.signedIn&&state.available&&!locked&&!state.historyCursor&&!differentEpisode&&!!message.trim();
   return <section className={"studio-ai-view studio-ai-compact"+(embedded?" studio-ai-embedded":"")} aria-label="AI Assistant">
     <header className="studio-ai-top">
-      <div><h2>{embedded?"Ask about this episode":"Assistant"}</h2><span className="studio-ai-subtle">{state?.signedIn?(state.available?"Private studio":"Cloud processing unavailable"):"Your private studio"}</span></div>
+      <div><h2>{embedded?"Ask about this episode":"Assistant"}</h2><span className="studio-ai-subtle">{state?.signedIn?(state.available?"Private studio":"Conversation temporarily unavailable"):"Your private studio"}</span></div>
       <div className="studio-ai-top-actions">{state?.signedIn&&<button type="button" aria-label="New chat" title="New chat" disabled={locked} onClick={newChat}><SquarePen size={14}/>{!embedded&&" New chat"}</button>}<button type="button" aria-label="Assistant settings" title="Settings" aria-expanded={panel==="settings"} onClick={()=>toggle("settings")}><SettingsIcon size={14}/>{!embedded&&" Settings"}</button></div>
     </header>
     <div className="studio-ai-shortcuts" aria-label="Assistant tools">
@@ -162,6 +162,7 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
     </section>}
     {panel==="settings"&&<section className="studio-ai-drawer" aria-label="Assistant settings">
       {state?.signedIn?<><div className="studio-ai-inline"><button type="button" disabled={busy} onClick={()=>dispatch({type:"memory"})}>Conversation memory</button><button type="button" disabled={busy} onClick={()=>dispatch({type:"preferences"})}>Preferences</button><button type="button" disabled={busy} onClick={()=>dispatch({type:"refresh"})}>Check connection</button><button type="button" disabled={busy} onClick={()=>dispatch({type:"logout"})}>Sign out</button></div>
+      {state.policyState&&<small className="studio-ai-subtle">{state.policyState.reason}{state.policyState.engineering&&` Historical inference attempts: ${state.policyState.engineering.historical_attempts} (accounting only).`}</small>}
       {state.maxApprovalUsd!==undefined&&<small className="studio-ai-subtle">Available per-plan approval: ${state.maxApprovalUsd.toFixed(2)}. Backend policy is rechecked before execution.</small>}
       <details><summary>Knowledge library</summary><StudioAiKnowledgePanel state={state} busy={busy} act={dispatch}/></details>
       {!!state.capabilities?.length&&<details><summary>Available production presets</summary>{state.capabilities.map(x=><p key={x}>{x}</p>)}</details>}

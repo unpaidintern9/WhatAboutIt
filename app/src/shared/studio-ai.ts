@@ -7,10 +7,13 @@ import type {AiUploadState} from "./studio-ai-upload";
 import type {CloudTranscriptState} from "./studio-ai-transcript";
 import type {LocalPlanReview,LocalPlanAuthorization,LocalPlanReceipt,CheckpointPage} from "./studio-ai-v26-types";
 import type {ReelRequest,ReelPlan,ReelReceipt} from "./studio-ai-reel-types";
+import type {StudioPolicyState} from "./studio-ai-policy";
 export type StudioAiMessage = { role: "user" | "assistant"; text: string; producer?: ProducerExtras; turnId?:string };
 export type StudioAiSnapshot = {
   signedIn: boolean;
   available: boolean;
+  mediaAvailable?:boolean;
+  policyState?:StudioPolicyState;
   messages: StudioAiMessage[];
   conversationId?: string;
   recent: string[];
