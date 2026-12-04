@@ -76,6 +76,10 @@
       {
         "from": "build/collaboration-bootstrap.json",
         "to": "collaboration-remote.json"
+      },
+      {
+        "from": "build/studio-face-detector.ps1",
+        "to": "studio-face-detector.ps1"
       }
     ],
     "directories": {
