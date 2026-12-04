@@ -11,9 +11,37 @@ function assetId(name:string,draft:TimelineDraft,media:ReviewMediaInventory,kind
  if(matches.length!==1||!matches[0].sourceAssetId)throw new Error("Use the exact label of an included, ready local track.");
  return matches[0].sourceAssetId;
 }
+/** Split only outside quoted caption text. All clauses must resolve before a proposal is returned. */
+function splitRequest(text:string):string[]{
+ const parts:string[]=[];let start=0,close="";
+ for(let i=0;i<text.length;i++){
+  const c=text[i];
+  if(close){if(c===close)close="";continue;}
+  if(c==='"'||c==="“"){close=c==="“"?"”":'"';continue;}
+  const separator=c===";"||c==="\n"?c:/^\s+and\s+(?=(?:cut|keep|remove|use|switch|set|caption)\b)/i.exec(text.slice(i))?.[0];
+  if(separator){parts.push(text.slice(start,i).trim());i+=separator.length-1;start=i+1;}
+ }
+ parts.push(text.slice(start).trim());
+ if(close||parts.length>8||parts.some(x=>!x))throw Error("Review 1–8 complete edit requests; quote caption text and separate edits with and or a semicolon.");
+ return parts;
+}
 export function parseVerifiedLocalRequest(text:string,draft:TimelineDraft,media:ReviewMediaInventory):StudioOperation[]{
+ const request=text.trim();
+ if(!request||request.length>1000||!draft.episodeId||draft.episodeId!==media.episodeId||!draft.nonDestructive||!media.hasPlayableProgram||!Number.isSafeInteger(draft.durationMs)||draft.durationMs<=0)throw Error("Open the current completed local episode and enter a bounded request.");
+ return splitRequest(request).flatMap(q=>parseClause(q,draft,media));
+}
+function parseClause(text:string,draft:TimelineDraft,media:ReviewMediaInventory):StudioOperation[]{
  const q=text.trim().replace(/^(?:please |can you )/i,"").replace(/[?!]$/,"");
  if(!q||q.length>1000||!draft.episodeId||draft.episodeId!==media.episodeId||!draft.durationMs)throw new Error("Open the current local episode and enter a bounded request.");
+ const quoted=/^(?:cut|remove)(?: the caption)?\s+["“]([^"”]+)["”]$/i.exec(q);
+ if(quoted){
+  const needle=quoted[1].trim().toLowerCase();
+  const found=draft.captions.filter(c=>c.text.trim().toLowerCase()===needle);
+  if(!needle||found.length!==1)throw Error("Choose one exact, unique saved caption. No edits were prepared.");
+  const cue=found[0];
+  if(!Number.isSafeInteger(cue.startMs)||!Number.isSafeInteger(cue.endMs)||cue.startMs<0||cue.endMs<=cue.startMs||cue.endMs>draft.durationMs||cue.text.length>500)throw Error("Saved caption timing or text requires review.");
+  return [{kind:"cut",start_ticks:cue.startMs*90,end_ticks:cue.endMs*90,reason:"Owner requested exact saved caption: "+cue.text,evidence_reference:"owner-reviewed-caption"}];
+ }
  const cut=new RegExp("^(cut|keep)(?: from)? "+time+" (?:to|through) "+time+"$","i").exec(q);
  if(cut)return [{kind:cut[1].toLowerCase()==="cut"?"cut":"keep",start_ticks:sourceTicks(cut[2]),end_ticks:sourceTicks(cut[3]),reason:q,evidence_reference:"owner-reviewed-source-interval"}];
  const camera=new RegExp("^(?:use|switch to) (.+?) from "+time+" to "+time+"$","i").exec(q);
@@ -24,5 +52,5 @@ export function parseVerifiedLocalRequest(text:string,draft:TimelineDraft,media:
  if(bright)return [{kind:"brightness",asset_id:assetId(bright[1],draft,media,"camera"),brightness:Number(bright[2]),start_ticks:0,end_ticks:draft.durationMs*90,reason:q}];
  const caption=new RegExp("^caption "+time+" to "+time+" [\"“]([^\"”]+)[\"”]$","i").exec(q);
  if(caption)return [{kind:"caption",start_ticks:sourceTicks(caption[1]),end_ticks:sourceTicks(caption[2]),text:caption[3],reason:"Owner-entered caption text: "+q}];
- throw new Error("Use an exact source range or named track. Examples: cut 01:20 to 01:23; use camera two from 00:10 to 00:20; set guest mic gain to 1.2; set camera two brightness to 0.05.");
+ throw new Error("Use an exact source range, unique quoted caption or named track. Examples: cut 01:20 to 01:23; remove \"exact words\"; set guest mic gain to 1.2; set camera two brightness to 0.05.");
 }

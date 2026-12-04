@@ -2,7 +2,7 @@
 export type ReelLayout="speaker-a"|"speaker-b"|"stack"|"wide";
 export type ReelMode=ReelLayout|"auto";
 export type ReelRequest={episodeId:string;expectedIdentity:string;startMs:number;endMs:number;cameraA:string;cameraB:string;micA:string;micB:string;wideCamera?:string;mode:ReelMode;syncConfirmed:true;captions:boolean};
-export type ReelSource={id:string;kind:"audio"|"video";durationMs:number;offsetMs:number;focusX:number;focusY:number;sha256:string;bytes:number};
+export type ReelSource={id:string;kind:"audio"|"video";durationMs:number;offsetMs:number;focusX:number;focusY:number;gain?:number;brightness?:number;sha256:string;bytes:number};
 export type ReelShot={startMs:number;endMs:number;layout:ReelLayout;reason:string};
 export type ReelCaption={startMs:number;endMs:number;text:string};
 export type ReelPlan={id:string;episodeId:string;draftVersion:number;sourceRevision:string;startMs:number;endMs:number;cameraA:string;cameraB:string;micA:string;micB:string;wideCamera?:string;mode:ReelMode;sourceChecks:ReelSource[];shots:ReelShot[];captions:ReelCaption[];captionTiming:"centisecond-nearest";audio:"continuous-two-microphone-mix";width:1080;height:1920;fps:30;qualityStatus:"EDITORIAL_REVIEW_REQUIRED";planHash:string;expiresAt:number};

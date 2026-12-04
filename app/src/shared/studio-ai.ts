@@ -57,6 +57,7 @@ export type StudioAiSnapshot = {
   checkpoints?:CheckpointPage;
   reelPlan?:ReelPlan;
   reelReceipt?:ReelReceipt;
+  reelReceipts?:ReelReceipt[];
   reelProgress?:{phase:"preparing"|"rendering"|"validating";progress:number};
 };
 export type StudioAiCommand =

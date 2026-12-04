@@ -12,7 +12,7 @@ export function StudioAiVerifiedPlan({tools,invoke,signedIn}:{tools:LocalToolsPr
  const draft=tools.draft,media=tools.media;
  const ready=!!invoke&&signedIn&&!!tools.onApplyVerified&&!!draft?.episodeId&&draft.episodeId===tools.episode?.id&&media?.episodeId===draft.episodeId&&!tools.loading&&!tools.disabled&&tools.saved===true&&!draft.hasUnsavedChanges;
  const stale=!!review&&(!ready||String(draft?.version)!==review.draft.draft_revision||review.expires_at<=Date.now()||!draft||draftIdentity(draft)!==expected.current);
- useEffect(()=>{epoch.current++;setReview(undefined);setReceipt(undefined);setNotice("");setBusy(false);expected.current=undefined;},[tools.episode?.id]);
+ useEffect(()=>{epoch.current++;setRequest("");setAdvanced("");setQuantize(false);setReview(undefined);setReceipt(undefined);setNotice("");setBusy(false);expected.current=undefined;},[tools.episode?.id]);
  useEffect(()=>()=>{epoch.current++;},[]);
  async function run(action:(g:number)=>Promise<void>){if(running.current||!invoke)return;running.current=true;setBusy(true);setNotice("");const g=epoch.current;try{await action(g);}catch(e){if(g===epoch.current)setNotice(e instanceof Error?e.message:"Verified local operation unavailable.");}finally{running.current=false;if(g===epoch.current)setBusy(false);}}
  function prepare(){
@@ -41,12 +41,12 @@ export function StudioAiVerifiedPlan({tools,invoke,signedIn}:{tools:LocalToolsPr
  function confirmSaved(){if(!receipt||!invoke||!tools.saved||String(draft?.version)!==receipt.after_revision)return;const hash=receipt.plan_hash;void run(async g=>{const result=await invoke({type:"local-plan-confirm-save",hash});if(g!==epoch.current)return;if(!result||result.error||result.localReceipt?.plan_hash!==hash||result.localReceipt.save_status!=="SAVED")throw new Error(result?.error??"Exact saved receipt not returned.");setReceipt(result.localReceipt);setNotice("Existing local draft readback matches the exact approved revision.");});}
  function discard(){setReview(undefined);expected.current=undefined;void run(async()=>{await invoke?.({type:"local-plan-clear"});});}
  return <section className="studio-ai-local-chat" aria-label="Verified local editing">
- <p className="studio-ai-subtle">Verified draft editing · no cloud media upload. Explicit source times only. Recording and export settings are unchanged.</p>
+ <p className="studio-ai-subtle">Verified draft editing · no cloud media upload. Explicit source times or a unique quoted saved caption; combine reviewed edits. Recording and export settings are unchanged.</p>
  {!signedIn&&<p>Connect to the private AI workspace before reviewing a shared plan. Existing offline editing remains available.</p>}
  {!ready&&signedIn&&<p>Open Review, finish recording and save the current draft first. Cloud-only and imported originals are held.</p>}
  <form className="studio-ai-memory-form" onSubmit={e=>{e.preventDefault();prepare();}}>
  <label>Local edit request<textarea rows={2} maxLength={1000} value={request} disabled={busy} onChange={e=>{setRequest(e.target.value);setReview(undefined);}} placeholder="Cut 01:20 to 01:23"/></label>
- <small>Try “use camera two from 00:10 to 00:20” or “set guest mic gain to 1.2”.</small>
+ <small>Try “remove “exact words”” or “set guest mic gain to 1.2 and set camera two brightness to 0.05”. Separate edits with a semicolon or and.</small>
  <details><summary>Advanced source operations</summary><p>Only enter reviewed operation arrays for this local source. A cloud plan is not automatically mapped to these files.</p><textarea aria-label="Exact local operations JSON" rows={4} maxLength={32000} value={advanced} disabled={busy} onChange={e=>{setAdvanced(e.target.value);setReview(undefined);}} placeholder='[{"kind":"cut","start_ticks":90000,"end_ticks":180000,"reason":"Reviewed pause","evidence_reference":"reviewed"}]'/><label className="studio-ai-checkbox"><input type="checkbox" checked={quantize} disabled={busy} onChange={e=>{setQuantize(e.target.checked);setReview(undefined);}}/>Allow explicitly reviewed nearest-millisecond rounding</label></details>
  <button className="studio-ai-primary" disabled={busy||!ready||!request.trim()&&!advanced.trim()}>Verify & prepare</button>
  </form>

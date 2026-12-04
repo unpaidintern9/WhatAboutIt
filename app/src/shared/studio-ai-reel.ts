@@ -13,6 +13,7 @@ export function validateReelCoverage(request:ReelRequest,sources:ReelSource[]){
  for(const [key,kind] of [[request.cameraA,"video"],[request.cameraB,"video"],[request.micA,"audio"],[request.micB,"audio"],...(request.wideCamera?[[request.wideCamera,"video"]]:[])]){
   const s=byId.get(key);
   if(!s||s.kind!==kind||!Number.isSafeInteger(s.offsetMs)||!Number.isSafeInteger(s.durationMs)||request.startMs+s.offsetMs<0||request.endMs+s.offsetMs>s.durationMs||!/^[a-f0-9]{64}$/.test(s.sha256)||!Number.isSafeInteger(s.bytes)||s.bytes<=0||![s.focusX,s.focusY].every(n=>Number.isFinite(n)&&n>=0&&n<=1))throw Error("A selected source is missing, ambiguous or cannot cover the synchronized interval.");
+  checkedTreatment(s);
  }
 }
 export function rmsWindows(pcm:Int16Array,durationMs:number){
@@ -22,6 +23,12 @@ export function rmsWindows(pcm:Int16Array,durationMs:number){
  for(let i=0;i<pcm.length;i+=4000){const end=Math.min(pcm.length,i+4000);let sum=0;for(let j=i;j<end;j++)sum+=(pcm[j]/32768)**2;out.push(10*Math.log10(Math.max(1e-12,sum/(end-i))));}
  return out;
 }
+/** Source-local estimate only: weak steady background is not evidence of a speaker.
+ * A loud, steady signal without a quiet baseline remains ambiguous and needs review. */
+function activityThreshold(levels:number[]){
+ const sorted=[...levels].sort((a,b)=>a-b),floor=sorted[Math.floor((sorted.length-1)*.2)];
+ return floor<=-30?Math.max(-50,Math.min(-28,floor+10)):-42;
+}
 /** Conservative acoustic activity proxy, not speaker diarization or reaction classification. */
 export function planReelShots(request:ReelRequest,a:number[]=[],b:number[]=[]):ReelShot[]{
  const duration=request.endMs-request.startMs;
@@ -30,15 +37,44 @@ export function planReelShots(request:ReelRequest,a:number[]=[],b:number[]=[]):R
  const count=Math.ceil(duration/500);
  if(a.length!==count||b.length!==count||a.some(x=>!Number.isFinite(x))||b.some(x=>!Number.isFinite(x)))throw Error("Complete microphone activity evidence is required for automatic direction.");
  const fallback:ReelLayout=request.wideCamera?"wide":"stack";
- const desired=a.map((x,i):ReelLayout=>{const y=b[i];if(x>=-42&&x-y>=8)return "speaker-a";if(y>=-42&&y-x>=8)return "speaker-b";if(x>=-42&&y>=-42)return "stack";return fallback;});
- const reasons:Record<ReelLayout,string>={"speaker-a":"Microphone A energy dominates (review attribution)","speaker-b":"Microphone B energy dominates (review attribution)",stack:"Shared or ambiguous microphone activity; show both views",wide:"Quiet or ambiguous activity; use confirmed wide view"};
+ const floorA=activityThreshold(a),floorB=activityThreshold(b);
+ const desired=a.map((x,i):ReelLayout=>{
+  const y=b[i],activeA=x>=floorA,activeB=y>=floorB;
+  if(activeA&&!activeB)return "speaker-a";
+  if(activeB&&!activeA)return "speaker-b";
+  if(!activeA&&!activeB)return fallback;
+  if(x-y>=8&&(x-floorA)-(y-floorB)>=6)return "speaker-a";
+  if(y-x>=8&&(y-floorB)-(x-floorA)>=6)return "speaker-b";
+  return "stack";
+ });
+ const reasons:Record<ReelLayout,string>={"speaker-a":"Sustained microphone A activity above estimated background (review attribution)","speaker-b":"Sustained microphone B activity above estimated background (review attribution)",stack:"Shared or ambiguous microphone activity; show both views",wide:"Quiet or ambiguous activity; use confirmed wide view"};
  // At least one second of sustained change and a 2s shot hold; max 12 changes/minute.
- let active=desired[0],start=0,previous=active,streak=0;const result:ReelShot[]=[];
+ let active=desired[0]===desired[1]?desired[0]:fallback,start=0,previous=desired[0],streak=1;const result:ReelShot[]=[];
  const maxCuts=Math.max(1,Math.floor(duration/5000));
  for(let i=1;i<count;i++){const target=desired[i];if(target===previous)streak++;else{previous=target;streak=1;}const at=i*500;
-  if(target!==active&&streak>=2&&at-start>=2000&&duration-at>=2000&&result.length<maxCuts){result.push({startMs:start,endMs:at,layout:active,reason:reasons[active]});start=at;active=target;}
+  if(target!==active&&streak>=(target==="wide"?3:2)&&at-start>=2000&&duration-at>=2000&&result.length<maxCuts){result.push({startMs:start,endMs:at,layout:active,reason:reasons[active]});start=at;active=target;}
  }
  result.push({startMs:start,endMs:duration,layout:active,reason:reasons[active]});return result;
+}
+/** Exact saved-caption matches, not an AI judgment of humor or standalone quality.
+ * Keep a whole cue, snap outward to frame-aligned 100 ms bounds, and never pad a weak short cue. */
+export function reelCaptionCandidates(cues:TimelineCaptionCue[],durationMs:number,query:string){
+ const needle=query.trim().toLowerCase();
+ if(!needle||needle.length>160||!Number.isSafeInteger(durationMs)||durationMs<2000)return [];
+ const candidates=cues.flatMap(c=>{
+  if(!Number.isSafeInteger(c.startMs)||!Number.isSafeInteger(c.endMs)||c.startMs<0||c.endMs>durationMs||c.endMs-c.startMs<2000||c.endMs-c.startMs>REEL_MAX_MS||typeof c.text!=="string"||c.text.length>500||!c.text.toLowerCase().includes(needle))return [];
+  const startMs=Math.floor(c.startMs/100)*100,endMs=Math.ceil(c.endMs/100)*100;
+  if(endMs>durationMs||endMs-startMs>REEL_MAX_MS)return [];
+  return [{startMs,endMs,text:c.text,exact:c.text.trim().toLowerCase()===needle}];
+ }).sort((a,b)=>Number(b.exact)-Number(a.exact)||a.startMs-b.startMs||a.endMs-b.endMs);
+ const selected:typeof candidates=[];
+ for(const c of candidates){if(!selected.some(s=>c.startMs<s.endMs&&s.startMs<c.endMs))selected.push(c);if(selected.length===8)break;}
+ return selected;
+}
+function checkedTreatment(s:ReelSource){
+ if(s.gain!==undefined&&(s.kind!=="audio"||!Number.isFinite(s.gain)||s.gain<.5||s.gain>2))throw Error("Saved microphone gain is outside the supported reel range (0.5–2).");
+ if(s.brightness!==undefined&&(s.kind!=="video"||!Number.isFinite(s.brightness)||s.brightness<-.1||s.brightness>.1))throw Error("Saved camera brightness is outside the supported reel range (−0.10–0.10).");
+ return {gain:s.gain??1,brightness:s.brightness??0};
 }
 export function reelCaptions(cues:TimelineCaptionCue[],start:number,end:number):ReelCaption[]{
  const out:ReelCaption[]=[];
@@ -63,7 +99,7 @@ export function escapeReelFilterPath(file:string){const normalized=file.replace(
 const seconds=(ms:number)=>(ms/1000).toFixed(3);
 export function reelRenderArgs(plan:ReelPlan,files:Record<string,string>,captionFile:string|undefined,output:string):string[]{
  const ids=[plan.cameraA,plan.cameraB,...(plan.wideCamera?[plan.wideCamera]:[]),plan.micA,plan.micB],duration=plan.endMs-plan.startMs,inputs:string[]=[];
- for(const id of ids){const src=plan.sourceChecks.find(s=>s.id===id);if(!src||!files[id])throw Error("Missing bound reel source.");inputs.push("-ss",seconds(plan.startMs+src.offsetMs),"-t",seconds(duration),"-i",files[id]);}
+ for(const id of ids){const src=plan.sourceChecks.find(s=>s.id===id);if(!src||!files[id])throw Error("Missing bound reel source.");checkedTreatment(src);inputs.push("-ss",seconds(plan.startMs+src.offsetMs),"-t",seconds(duration),"-i",files[id]);}
  const f:string[]=[],labels:string[]=[];
  if(!plan.shots.length||plan.shots[0].startMs!==0||plan.shots.at(-1)?.endMs!==duration||plan.shots.some((s,i)=>s.endMs<=s.startMs||s.startMs%100||s.endMs%100||i>0&&s.startMs!==plan.shots[i-1].endMs))throw Error("Shot intervals must exactly cover the requested reel.");
  // Normalize each physical camera once, then explicitly fan out to the reviewed shot branches.
@@ -83,7 +119,8 @@ export function reelRenderArgs(plan:ReelPlan,files:Record<string,string>,caption
  }
  const shotPart=(id:string,shot:ReelShot,i:number,height:number,label:string)=>{
   const src=plan.sourceChecks.find(s=>s.id===id)!;
-  f.push("[cam"+ids.indexOf(id)+"s"+i+"]trim=start_frame="+(shot.startMs*30/1000)+":end_frame="+(shot.endMs*30/1000)+",setpts=PTS-STARTPTS,scale=1080:"+height+":force_original_aspect_ratio=increase,crop=1080:"+height+":(in_w-out_w)*"+src.focusX.toFixed(4)+":(in_h-out_h)*"+src.focusY.toFixed(4)+",setsar=1,format=yuv420p["+label+"]");
+  const {brightness}=checkedTreatment(src);
+  f.push("[cam"+ids.indexOf(id)+"s"+i+"]trim=start_frame="+(shot.startMs*30/1000)+":end_frame="+(shot.endMs*30/1000)+",setpts=PTS-STARTPTS,scale=1080:"+height+":force_original_aspect_ratio=increase,crop=1080:"+height+":(in_w-out_w)*"+src.focusX.toFixed(4)+":(in_h-out_h)*"+src.focusY.toFixed(4)+",setsar=1"+(brightness?",eq=brightness="+brightness:"")+",format=yuv420p["+label+"]");
  };
  plan.shots.forEach((shot,i)=>{
   const label="shot"+i,selected=shotCameras(shot);
@@ -94,7 +131,10 @@ export function reelRenderArgs(plan:ReelPlan,files:Record<string,string>,caption
  f.push(labels.join("")+"concat=n="+labels.length+":v=1:a=0[vbase]");
  f.push("[vbase]settb=1/30,setpts=N,"+(captionFile?"ass=filename="+escapeReelFilterPath(captionFile)+",":"")+"format=yuv420p[vout]");
  const audioIds=[plan.micA,plan.micB];
- audioIds.forEach((id,i)=>f.push("["+ids.indexOf(id)+":a:0]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=mono,highpass=f=75,lowpass=f=12000[a"+i+"]"));
+ audioIds.forEach((id,i)=>{
+  const {gain}=checkedTreatment(plan.sourceChecks.find(s=>s.id===id)!);
+  f.push("["+ids.indexOf(id)+":a:0]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=mono"+(gain!==1?",volume="+gain:"")+",highpass=f=75,lowpass=f=12000[a"+i+"]");
+ });
  f.push("[a0][a1]amix=inputs=2:duration=shortest:dropout_transition=0,alimiter=limit=0.95,aresample=48000[aout]");
  return ["-y","-v","error",...inputs,"-filter_complex",f.join(";"),"-map","[vout]","-map","[aout]","-r","30","-c:v","libx264","-preset","veryfast","-crf","20","-pix_fmt","yuv420p","-c:a","aac","-b:a","192k","-ar","48000","-ac","2","-t",seconds(duration),"-movflags","+faststart",output];
 }

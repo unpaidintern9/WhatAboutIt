@@ -13,7 +13,7 @@ export function StudioAiLocalChat({tools,invoke,directInvoke,signedIn=false}:{to
  const draft=tools.draft,media=tools.media;
  const ready=!!draft&&!!media&&draft.episodeId===tools.episode?.id&&media.episodeId===draft.episodeId&&!tools.loading&&!tools.disabled;
  const stale=!!proposal&&(!ready||draft?.version!==proposal.draftVersion||draft.episodeId!==proposal.episodeId||!media||localIdentity(media)!==proposal.sourceIdentity);
- useEffect(()=>{epoch.current++;setLines([]);setProposal(undefined);setPreview(undefined);setNotice("");setBusy(false);},[tools.episode?.id]);
+ useEffect(()=>{epoch.current++;setMessage("");setLines([]);setProposal(undefined);setPreview(undefined);setNotice("");setBusy(false);},[tools.episode?.id]);
  useEffect(()=>{if(thread.current)thread.current.scrollTop=thread.current.scrollHeight;},[lines.length,proposal]);
  useEffect(()=>()=>{epoch.current++;},[]);
  function send(){if(!ready||!draft||!media||!message.trim()||busy)return;const q=message.trim(),reply=planLocalRequest(q,draft,media);setLines(old=>[...old,{role:"user",text:q},{role:"assistant",text:reply.message}]);setProposal(reply.proposal);setPreview(undefined);setNotice("");setMessage("");}
