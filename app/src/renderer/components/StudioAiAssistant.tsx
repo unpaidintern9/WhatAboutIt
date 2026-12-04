@@ -65,10 +65,11 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
       const v=await invoke(command);
       if(!mounted.current)return v;
       setState(v);
-      if(!v.signedIn){setMessage("");setCloudEpisode(undefined);setUseEpisode(true);}
+      if(!v.signedIn){setMessage("");setCloudEpisode(undefined);setUseEpisode(true);setResultId(undefined);setUploadId(undefined);}
       if(!v.error){
         if(command.type==="new"){setCloudEpisode(undefined);setUseEpisode(true);setMessage("");setResultId(undefined);setUploadId(undefined);setIndexable(true);follow.current=true;}
         if(command.type==="reopen"||command.type==="history-more"){
+          setResultId(undefined);setUploadId(undefined);
           const id=v.restoredEpisodeId;
           setCloudEpisode(id?{id,title:v.episodes?.find(e=>e.id===id)?.title??(episode?.id===id?episode.title:"Saved episode")}:undefined);
           setUseEpisode(false);setPanel(undefined);follow.current=true;
@@ -109,7 +110,7 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
     if(locked||!state?.signedIn)return;
     void(async()=>{if(state.conversationId){if(!window.confirm("Start a separate chat for the selected local text?"))return;const v=await act({type:"new"});if(!v||v.error)return;}setCloudEpisode(undefined);setUseEpisode(false);setMessage(text);setPanel(undefined);composer.current?.focus();})();
   }
-  function ask(text:string){setResultId(undefined);setMessage(text);if(selectedEpisode)setUseEpisode(true);setPanel(undefined);setLocalMode(false);composer.current?.focus();}
+  function ask(text:string){setUploadId(undefined);setResultId(undefined);setMessage(text);if(selectedEpisode)setUseEpisode(true);setPanel(undefined);setLocalMode(false);composer.current?.focus();}
   function selectResult(id:string){if(locked)return;setUploadId(undefined);if(message.trim()&&!window.confirm("Replace the unsent message?"))return;setResultId(id);setUseEpisode(false);setMessage("Make another version of this edit: ");setPanel(undefined);setLocalMode(false);composer.current?.focus();}
   function openResult(r:AiResultReference){setPanel(undefined);dispatch(r.type==="execution"?{type:"execution",executionId:r.id}:r.type==="job"?{type:"job",jobId:r.id}:{type:"prepared",episodeId:r.id});}
   const status=error||state?.error||(waiting?state?.notice:undefined);

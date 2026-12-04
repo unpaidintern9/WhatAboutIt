@@ -4,6 +4,7 @@ import type { AiChatSummary, AiHistoryTurn, AiMemorySettings, AiResultReference 
 import type { EditorialEvidence, ProductionEvidence } from "./studio-ai-evidence";
 import type { ProducerExtras, PlaybackGrant, KnowledgeSource, KnowledgeMatch } from "./studio-ai-producer";
 import type {AiUploadState} from "./studio-ai-upload";
+import type {CloudTranscriptState} from "./studio-ai-transcript";
 export type StudioAiMessage = { role: "user" | "assistant"; text: string; producer?: ProducerExtras; turnId?:string };
 export type StudioAiSnapshot = {
   signedIn: boolean;
@@ -44,6 +45,7 @@ export type StudioAiSnapshot = {
   capabilities?:string[];
   selectedResult?:string;
   upload?:AiUploadState;
+  transcript?:CloudTranscriptState;
 };
 export type StudioAiCommand =
   | { type: "status" | "refresh" | "poll" | "new" | "logout" }
@@ -59,6 +61,7 @@ export type StudioAiCommand =
   | { type: "job"; jobId: string }
   | { type: "preview"; jobId: string; external?:boolean }
   | {type:"turn-details";turnId:string}
+  | {type:"transcript-page";parentId:string;cursor?:number}
   | {type:"upload-choose"}
   | {type:"upload-begin";resumeId?:string}
   | {type:"upload-next"}

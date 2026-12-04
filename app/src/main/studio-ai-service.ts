@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { AI_GATEWAY, aiContext, validAiReference, validStudioEpisode, type StudioAiCommand, type StudioAiMessage, type StudioAiSnapshot } from "../shared/studio-ai";
 import { mediaWorkStatus } from "./media-work-scheduler";
 import {StudioAiUpload} from "./studio-ai-upload";
+import {mapVerifiedPage,mergeVerifiedTranscript,type CloudTranscriptState} from "../shared/studio-ai-transcript";
 import type {UploadPin} from "../shared/studio-ai-upload";
 import {parseProducerExtras,safePlaybackGrant,knowledgeList,knowledgeMatches,type PlaybackGrant,type KnowledgeSource,type KnowledgeMatch} from "../shared/studio-ai-producer";
 import { parseEditorialEvidence,parseProductionEvidence,type EditorialEvidence,type ProductionEvidence } from "../shared/studio-ai-evidence";
@@ -67,8 +68,10 @@ class DesktopAi {
   private planUpload?:UploadPin;
   private planResult?:UploadPin;
   private jobPin?:UploadPin;
+  private analysisSource?:Json;
+  private transcript?:CloudTranscriptState;
   snapshot(): StudioAiSnapshot {
-    return { signedIn: this.signedIn, available: this.available, messages: [...this.messages], conversationId: this.conversation, recent: [...this.recent], pending: !!this.pending, notice: this.notice, plan: this.plan, accountScope: hexId(this.account.project_id) ? this.account.project_id : undefined, episodes: this.episodes, nextCursor: this.nextCursor, analysis: this.analysis, execution: this.execution, job: this.job, preferences: this.preferences, approvalPending: !!this.approval && !this.execution, executionRef: this.approval?.id, chats:this.chats,chatsCursor:this.chatsCursor,history:this.history,historyCursor:this.historyCursor,restoredEpisodeId:this.restoredEpisodeId,memory:this.memory,memorySources:this.memorySources,resultRefs:this.resultRefs,maxApprovalUsd:this.limit,error:this.error,retryAfterMs:this.retryAfterMs,editorial:this.editorial,quality:this.quality,continuationReady:!!this.continuation,playback:this.playback&&this.playback.expiresAt>Date.now()?this.playback:undefined,knowledge:this.knowledge,knowledgeMatches:this.matches,knowledgeText:this.knowledgeText,capabilities:this.capabilities,selectedResult:this.selectedResult,upload:this.uploadClient.snapshot() };
+    return { signedIn: this.signedIn, available: this.available, messages: [...this.messages], conversationId: this.conversation, recent: [...this.recent], pending: !!this.pending, notice: this.notice, plan: this.plan, accountScope: hexId(this.account.project_id) ? this.account.project_id : undefined, episodes: this.episodes, nextCursor: this.nextCursor, analysis: this.analysis, execution: this.execution, job: this.job, preferences: this.preferences, approvalPending: !!this.approval && !this.execution, executionRef: this.approval?.id, chats:this.chats,chatsCursor:this.chatsCursor,history:this.history,historyCursor:this.historyCursor,restoredEpisodeId:this.restoredEpisodeId,memory:this.memory,memorySources:this.memorySources,resultRefs:this.resultRefs,maxApprovalUsd:this.limit,error:this.error,retryAfterMs:this.retryAfterMs,editorial:this.editorial,quality:this.quality,continuationReady:!!this.continuation,playback:this.playback&&this.playback.expiresAt>Date.now()?this.playback:undefined,knowledge:this.knowledge,knowledgeMatches:this.matches,knowledgeText:this.knowledgeText,capabilities:this.capabilities,selectedResult:this.selectedResult,upload:this.uploadClient.snapshot(),transcript:this.transcript };
   }
   private async call(path: string, body?: Json, auth = true): Promise<Json> {
     if (this.disposed) throw new Error("Studio window closed.");
@@ -105,7 +108,7 @@ class DesktopAi {
     return this.call(path, body);
   }
   private resetConversation() { this.messages = []; this.conversation = undefined; this.previous = undefined; this.pending = undefined; this.plan = undefined; this.planSource = undefined; this.approval = undefined; this.execution = undefined; this.job = undefined; this.history=[];this.historyCursor=undefined;this.restoredEpisodeId=undefined;this.memorySources=[];this.resultRefs=[];this.editorial=undefined;this.quality=undefined;this.continuation=undefined;this.playback=undefined;this.followedContinuations.clear();this.selectedResult=undefined;this.planUpload=undefined;this.planResult=undefined;this.jobPin=undefined; }
-  private clearAccount() { this.account = {}; this.limit = 0; this.episodes = undefined; this.nextCursor = undefined; this.analysis = undefined; this.preferences = undefined; this.chats=undefined;this.chatsCursor=undefined;this.chatQuery="";this.chatArchived=false;this.memory=undefined;this.knowledge=undefined;this.matches=undefined;this.knowledgeText=undefined;this.capabilities=[];this.uploadClient.clear(); }
+  private clearAccount() { this.account = {}; this.limit = 0; this.episodes = undefined; this.nextCursor = undefined; this.analysis = undefined; this.preferences = undefined; this.chats=undefined;this.chatsCursor=undefined;this.chatQuery="";this.chatArchived=false;this.memory=undefined;this.knowledge=undefined;this.matches=undefined;this.knowledgeText=undefined;this.capabilities=[];this.uploadClient.clear();this.analysisSource=undefined;this.transcript=undefined; }
   private assertIdle() { if (this.pending || (this.execution && !terminalExecution(this.execution.status)) || (this.approval && !this.execution)) throw new Error("Check the pending request or production run before continuing."); }
   private async readChats(query:string,archived:boolean,cursor?:string) {
     const page=parseChatList(await this.request("/v1/conversations?"+new URLSearchParams({q:query,cursor:cursor??"",archived:String(archived),limit:"20"})));
@@ -127,6 +130,8 @@ class DesktopAi {
     this.remember(id);
     this.notice=this.historyCursor?"Load remaining messages before continuing.":"Conversation restored.";
     if(!this.historyCursor){
+      const activeRuns=this.resultRefs.filter(r=>r.type==="execution"&&["approved","queued","running"].includes(r.status));
+      if(activeRuns.length===1){try{await this.readExecution(activeRuns[0].id);}catch(error){if(!this.signedIn)throw error;this.notice="Saved run retained; reopen it from Results.";}}
       const tail=this.history.at(-1);
       if(tail && ["queued","running"].includes(tail.status)){
         // Reattach to a known server turn only. Never submit a new turn during recovery.
@@ -300,8 +305,26 @@ class DesktopAi {
           try { h=await this.request(path+"/highlights"); } catch(error) { if(!this.signedIn)throw error; }
           const fresh=await this.manifest(command.episodeId);
           if(fresh.published_revision!==m.published_revision) throw new Error("Recording revision changed while loading. Refresh the episode.");
-          this.analysis=parseEpisodeAnalysis(command.episodeId,m,a,h);
+          this.analysis=parseEpisodeAnalysis(command.episodeId,m,a,h);this.analysisSource=a;this.transcript=undefined;
           this.notice="Existing episode evidence loaded. No new processing started.";break;
+        }
+        case "transcript-page": {
+          const a=this.analysis,source=this.analysisSource;
+          if(!a||!source||!hexId(command.parentId)||!a.transcriptParents.some(p=>p.id===command.parentId))throw new Error("Select a verified transcript source window first.");
+          const cursor=command.cursor??0;
+          if(!ticks(cursor)||(cursor!==0&&(this.transcript?.parentId!==command.parentId||this.transcript.nextCursor!==cursor)))throw new Error("Invalid transcript page cursor.");
+          const m=await this.manifest(a.id);
+          if(m.published_revision!==a.revision)throw new Error("Episode revision changed. Reload analysis.");
+          const page=await this.request("/v1/episodes/"+command.parentId+"/transcript?cursor="+cursor+"&limit=4");
+          if(page.episode_id!==command.parentId||!Array.isArray(page.pages))throw new Error("Transcript source mismatch.");
+          let incoming:CloudTranscriptState["rows"]=[],rejected=0,reused=0;
+          for(const value of page.pages){const mapped=mapVerifiedPage(source,command.parentId,value);if(!mapped){rejected++;continue;}incoming.push(...mapped.rows);if(mapped.reused)reused++;}
+          const fresh=await this.manifest(a.id);if(fresh.published_revision!==a.revision)throw new Error("Source revision changed while reading transcript.");
+          const prior=cursor>0?this.transcript:undefined;
+          const merged=mergeVerifiedTranscript(prior?.rows??[],incoming);
+          if(merged.length>100000)throw new Error("Transcript exceeds this client's retained page limit.");
+          this.transcript={episodeId:a.id,revision:a.revision,parentId:command.parentId,rows:merged,nextCursor:ticks(page.next_cursor)&&page.next_cursor>cursor?page.next_cursor:undefined,rejectedPages:(prior?.rejectedPages??0)+rejected,reusedPages:(prior?.reusedPages??0)+reused};
+          this.notice="Verified transcript page loaded; no new transcription requested.";break;
         }
         case "preferences": {
           this.preferences=parsePreferences(await this.request("/v1/memories"));
@@ -474,7 +497,7 @@ export function installStudioAiIpc() {
   ipcMain.handle("studio-ai:command", async (event, command: StudioAiCommand) => {
     const url = event.senderFrame?.url ?? "";
     if (!trusted.has(event.sender.id) || event.senderFrame !== event.sender.mainFrame || !(url.startsWith("file:") && /\/renderer\/index\.html(?:[?#]|$)/.test(url) || /^http:\/\/127\.0\.0\.1:5173(?:\/|$)/.test(url))) throw new Error("AI is available only inside the Studio window.");
-    if (!command || typeof command !== "object" || !["status","refresh","poll","new","logout","login","send","reopen","episodes","analyze","preferences","approve","execution","control","clip","job","preview","chats","history-more","history-change","memory","memory-change","prepared",continuation","job-control","turn-details","knowledge-list","knowledge-search","knowledge-read","knowledge-save","knowledge-delete","upload-choose","upload-begin","upload-next","upload-abort"].includes(command.type)) throw new Error("Invalid AI command.");
+    if (!command || typeof command !== "object" || !["status","refresh","poll","new","logout","login","send","reopen","episodes","analyze","preferences","approve","execution","control","clip","job","preview","chats","history-more","history-change","memory","memory-change","prepared",continuation","job-control","turn-details","knowledge-list","knowledge-search","knowledge-read","knowledge-save","knowledge-delete","upload-choose","upload-begin","upload-next","upload-abort","transcript-page"].includes(command.type)) throw new Error("Invalid AI command.");
     let client = windows.get(event.sender.id);
     if (!client) { client = new DesktopAi(); windows.set(event.sender.id,client); }
     return client.run(command);
