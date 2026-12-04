@@ -1,6 +1,7 @@
 /** Narrow desktop adapter for the existing WhatAboutIt AI gateway. Exact-plan approval only. */
 import type { AiEpisode, AiEpisodeAnalysis, AiPlan, AiExecution, AiJob, AiPreference } from "./studio-ai-production";
 import type { AiChatSummary, AiHistoryTurn, AiMemorySettings, AiResultReference } from "./studio-ai-history";
+import type { EditorialEvidence, ProductionEvidence } from "./studio-ai-evidence";
 export type StudioAiMessage = { role: "user" | "assistant"; text: string };
 export type StudioAiSnapshot = {
   signedIn: boolean;
@@ -31,6 +32,9 @@ export type StudioAiSnapshot = {
   maxApprovalUsd?: number;
   error?: string;
   retryAfterMs?: number;
+  editorial?: EditorialEvidence;
+  quality?: ProductionEvidence;
+  continuationReady?: boolean;
 };
 export type StudioAiCommand =
   | { type: "status" | "refresh" | "poll" | "new" | "logout" }
@@ -51,7 +55,9 @@ export type StudioAiCommand =
   | { type: "history-change"; id: string; action: "rename" | "archive" | "restore"; revision: number; title?: string }
   | { type: "memory" }
   | { type: "memory-change"; enabled: boolean; revision: number; retentionDays?: number }
-  | { type: "prepared"; episodeId: string };
+  | { type: "prepared"; episodeId: string }
+  | { type: "continuation" }
+  | { type: "job-control"; jobId: string; action:"cancel"|"resume" };
 export const AI_GATEWAY = "https://whataboutit-ai-gateway.whataboutit-collab.workers.dev";
 export const validAiReference = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{32}$/.test(value);
 export const validStudioEpisode = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{1,180}$/.test(value);

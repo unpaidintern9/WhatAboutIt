@@ -16,12 +16,14 @@ export type AiEpisodeAnalysis = {
   transcriptTicks: number; editorialTicks: number; verifiedOriginals: number;
   tracks: { id: string; label: string; kind: string; present: boolean; revision: string; sha256: string; bytes: number }[];
   highlights: AiHighlight[]; previousJobs: string[];
+  chapters: {startTicks:number;title:string}[];
+  topics: {startTicks:number;title:string;summary:string}[];
   cameraEvidence: boolean;
   completeTranscript: boolean;
   globalAnalysis: boolean;
   shortfallReason?: string;
 };
-export type AiPlan = { hash: string; steps: string[]; estimatedUsd?: number; missing: string[]; canApprove: boolean };
+export type AiPlan = { hash: string; steps: string[]; estimatedUsd?: number; missing: string[]; canApprove: boolean; summary:string; limitations:string[] };
 export type AiExecution = { id: string; status: string; completed: number; total: number; clips: { id: string; status: string }[]; jobs: string[]; message: string };
 export type AiJob = { id: string; operation: string; status: string; text: string; intervals: { startTicks: number; endTicks: number; text: string; speaker: string }[]; mediaVerified: boolean; mediaKind?: "audio" | "video" };
 export type AiPreference = { category: string; summary: string };
@@ -36,7 +38,8 @@ export function parsePlan(turn: unknown, available: boolean, limit: number): AiP
   const hash = digest(t.plan_hash) ? t.plan_hash : "";
   const estimatedUsd = money(p.estimated_usd) ? p.estimated_usd : undefined;
   const missing = Array.isArray(p.missing_inputs) ? p.missing_inputs.map(x => typeof x === "string" ? x : "Required input") : [];
-  return { hash, steps: actions.slice(0,100).map(a=>string(a.purpose)||string(a.tool_id)||"Proposed action"), estimatedUsd, missing, canApprove: available && limit > 0 && !!hash && estimatedUsd !== undefined && estimatedUsd <= limit && missing.length === 0 && actions.length <= 100 };
+  const limitations=Array.isArray(p.limitations)?p.limitations.filter((v):v is string=>typeof v==="string").slice(0,30):[];
+  return { hash, summary:string(p.summary),limitations,steps: actions.slice(0,100).map(a=>string(a.purpose)||string(a.tool_id)||"Proposed action"), estimatedUsd, missing, canApprove: available && limit > 0 && !!hash && estimatedUsd !== undefined && estimatedUsd <= limit && missing.length === 0 && actions.length <= 100 };
 }
 export function coveredTicks(value: unknown, total: number) {
   const intervals = rows(value).flatMap(x=>ticks(x.start_ticks)&&ticks(x.end_ticks)&&x.end_ticks>x.start_ticks ? [[Math.min(total,x.start_ticks),Math.min(total,x.end_ticks)]] : []).sort((a,b)=>a[0]-b[0]);
@@ -55,8 +58,11 @@ export function parseEpisodeAnalysis(id: string, manifest: unknown, analysis: un
   const tracks=rows(m.tracks).flatMap(t=>typeof t.asset_id==="string"&&t.asset_id.length<=300&&["audio","video","program","review"].includes(string(t.kind))?[{id:t.asset_id,label:string(t.relative_path).split("/").pop()||"Recording",kind:string(t.kind),present:t.present===true,revision:string(t.revision),sha256:digest(t.sha256)?t.sha256:"",bytes:ticks(t.bytes)?t.bytes:0}]:[]);
   const originals=rows(a.originals).filter(x=>x.integrity==="sha256_readback_verified"&&hexId(x.id)&&typeof x.revision==="string");
   const candidates=rows(h.published_revision===revision&&h.studio_episode_id===id?h.candidates:a.highlight_candidates);
-  const picks=candidates.flatMap(x=>ticks(x.source_start_ticks)&&ticks(x.source_end_ticks)&&x.source_end_ticks>x.source_start_ticks&&x.source_end_ticks<=duration&&typeof x.exact_excerpt==="string"&&x.exact_excerpt.trim()?[{title:string(x.title)||"Highlight",excerpt:x.exact_excerpt.slice(0,4000),startTicks:x.source_start_ticks,endTicks:x.source_end_ticks,reason:string(x.editorial_rationale),concerns:Array.isArray(x.quality_concerns)?x.quality_concerns.filter((v):v is string=>typeof v==="string"):[]}]:[]).slice(0,32);
-  return {id,title:string(m.title)||"Studio episode",revision,durationTicks:duration,transcriptTicks:coveredTicks(a.transcript_coverage,duration),editorialTicks:coveredTicks(a.editorial_coverage,duration),verifiedOriginals:originals.length,tracks:tracks.slice(0,100),highlights:picks,previousJobs:rows(a.generated_clips).map(x=>x.job_id).filter(jobId).slice(0,50),cameraEvidence:!!a.camera_microphone_mapping,completeTranscript:a.complete_transcript===true&&coveredTicks(a.transcript_coverage,duration)===duration,globalAnalysis:record(a.global_analysis??(h.published_revision===revision&&h.studio_episode_id===id?h.global_analysis:undefined)).complete===true,shortfallReason:string(a.shortfall_reason)||undefined};
+  const picks=candidates.flatMap(x=>x.quality_status!=="QUALITY_REJECTED"&&ticks(x.source_start_ticks)&&ticks(x.source_end_ticks)&&x.source_end_ticks>x.source_start_ticks&&x.source_end_ticks<=duration&&typeof x.exact_excerpt==="string"&&x.exact_excerpt.trim()?[{title:string(x.title)||"Highlight",excerpt:x.exact_excerpt.slice(0,4000),startTicks:x.source_start_ticks,endTicks:x.source_end_ticks,reason:string(x.editorial_rationale),concerns:Array.isArray(x.quality_concerns)?x.quality_concerns.filter((v):v is string=>typeof v==="string"):[]}]:[]).slice(0,32);
+  const global=record(a.global_analysis??(h.published_revision===revision&&h.studio_episode_id===id?h.global_analysis:undefined));
+  const chapters=rows(global.chapters).flatMap(x=>ticks(x.start_ticks)&&x.start_ticks<duration&&typeof x.title==="string"?[{startTicks:x.start_ticks,title:x.title}]:[]).slice(0,64);
+  const topics=rows(global.topics).flatMap(x=>ticks(x.start_ticks)&&x.start_ticks<duration&&typeof x.label==="string"?[{startTicks:x.start_ticks,title:x.label,summary:string(x.summary)}]:[]).slice(0,64);
+  return {id,chapters,topics,title:string(m.title)||"Studio episode",revision,durationTicks:duration,transcriptTicks:coveredTicks(a.transcript_coverage,duration),editorialTicks:coveredTicks(a.editorial_coverage,duration),verifiedOriginals:originals.length,tracks:tracks.slice(0,100),highlights:picks,previousJobs:rows(a.generated_clips).map(x=>x.job_id).filter(jobId).slice(0,50),cameraEvidence:!!a.camera_microphone_mapping,completeTranscript:a.complete_transcript===true&&coveredTicks(a.transcript_coverage,duration)===duration,globalAnalysis:record(a.global_analysis??(h.published_revision===revision&&h.studio_episode_id===id?h.global_analysis:undefined)).complete===true,shortfallReason:string(a.shortfall_reason)||undefined};
 }
 export function parseExecution(id:string,value:unknown):AiExecution {
   const v=record(value), p=record(v.progress);
