@@ -979,7 +979,7 @@ export default function App() {
 
   function applyVerifiedLocalAuthorization(auth:LocalPlanAuthorization):LocalPlanReceipt {
     const current=verifiedLocalRef.current,p=auth.review;
-    if(recordingService.hasActiveCapture()||current.loading||current.saveState!=="saved"||pendingTimelineSaveRef.current||!current.media||activeEpisodeRef.current?.id!==p.draft.episode_id||current.media.episodeId!==p.draft.episode_id||current.draft.hasUnsavedChanges||draftIdentity(current.draft)!==auth.expected_identity||usedLocalAuthorizations.current.has(p.id)||Date.now()-Date.parse(auth.approved_at)>60000)throw new Error("The live draft changed, is unsaved, or the approval is stale. Verify again.");
+    if(recordingService.hasActiveCapture()||current.loading||current.saveState!=="saved"||pendingTimelineSaveRef.current||!current.media||activeEpisodeRef.current?.id!==p.draft.episode_id||current.media.episodeId!==p.draft.episode_id||current.draft.hasUnsavedChanges||draftIdentity(current.draft)!==auth.expected_identity||usedLocalAuthorizations.current.has(p.id)||(!Number.isFinite(Date.parse(auth.approved_at))||Date.parse(auth.approved_at)>Date.now()||Date.now()-Date.parse(auth.approved_at)>60000))throw new Error("The live draft changed, is unsaved, or the approval is stale. Verify again.");
     const assets=[current.media.program,...current.media.cameras,...current.media.audio];
     if(p.draft.assets.some(x=>!assets.some(y=>y.id===x.asset_id&&y.status==="ready"&&y.sourceVersion===x.source_revision&&y.sizeBytes===x.bytes)))throw new Error("Review source changed after approval.");
     const next=applyStudioPlan(current.draft,p.draft,p.plan,p.timing.some(t=>t.rounding_error_ticks!==0),auth.approved_at);

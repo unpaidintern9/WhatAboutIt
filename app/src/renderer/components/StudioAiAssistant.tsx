@@ -68,10 +68,10 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
       const v=await invoke(command);
       if(!mounted.current)return v;
       setState(v);
-      if(!v.signedIn){setMessage("");setCloudEpisode(undefined);setUseEpisode(true);setResultId(undefined);setUploadId(undefined);}
+      if(!v.signedIn){setDirection({});setMessage("");setCloudEpisode(undefined);setUseEpisode(true);setResultId(undefined);setUploadId(undefined);}
       if(!v.error){
         if(command.type==="new"){setDirection({});setCloudEpisode(undefined);setUseEpisode(true);setMessage("");setResultId(undefined);setUploadId(undefined);setIndexable(true);follow.current=true;}
-        if(command.type==="reopen"||command.type==="history-more"){
+        if(command.type==="reopen"||command.type==="history-more"){setDirection({});
           setResultId(undefined);setUploadId(undefined);
           const id=v.restoredEpisodeId;
           setCloudEpisode(id?{id,title:v.episodes?.find(e=>e.id===id)?.title??(episode?.id===id?episode.title:"Saved episode")}:undefined);
@@ -80,7 +80,7 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
         if(command.type==="chats")setLoadedHistory({query:command.query.trim(),archived:command.archived});
         if(command.type==="send"){setMessage("");setDirection({});setIndexable(true);follow.current=true;setPanel(undefined);}
       }
-      if(command.type==="send"&&v.pending){setMessage("");setIndexable(true);}
+      if(command.type==="send"&&v.pending){setMessage("");setDirection({});setIndexable(true);}
       if(v.pending||v.execution&&!terminalExecution(v.execution.status))setMonitoring(!v.error||!!v.retryAfterMs);
       return v;
     }catch(e){if(mounted.current){setError(e instanceof Error?e.message:"AI request unavailable.");setMonitoring(false);}return undefined;}

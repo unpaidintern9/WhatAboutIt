@@ -113,7 +113,7 @@ export function applyStudioPlan(draft:TimelineDraft,attestation:StudioDraft,plan
 }
 export function parseCheckpointPage(expectedId:string,value:unknown){
  const v=record(value);
- if(!jobId(expectedId)||v.id!==expectedId||!Array.isArray(v.checkpoints)||v.checkpoints.length>32||v.next_cursor!==null&&(typeof v.next_cursor!=="string"||!v.next_cursor||v.next_cursor.length>512))fail("Invalid checkpoint page.");
- const checkpoints=rows(v.checkpoints).map(c=>{if(typeof c.stage!=="string"||!c.stage||c.stage.length>200||!digest(c.sha256)||typeof c.etag!=="string"||!c.etag||c.etag.length>512||!Array.isArray(c.artifacts))fail("Invalid checkpoint receipt.");return {stage:string(c.stage),sha256:string(c.sha256),etag:string(c.etag),artifactCount:(c.artifacts as unknown[]).length};});
+ if(!jobId(expectedId)||v.id!==expectedId||!Array.isArray(v.checkpoints)||v.checkpoints.length>32||v.next_cursor!==null&&(typeof v.next_cursor!=="string"||!v.next_cursor||v.next_cursor.length>2048))fail("Invalid checkpoint page.");
+ const checkpoints=rows(v.checkpoints).map(c=>{if(typeof c.stage!=="string"||!c.stage||c.stage.length>240||!digest(c.sha256)||typeof c.etag!=="string"||!c.etag||c.etag.length>512||!Array.isArray(c.artifacts))fail("Invalid checkpoint receipt.");return {stage:string(c.stage),sha256:string(c.sha256),etag:string(c.etag),artifactCount:(c.artifacts as unknown[]).length};});
  return {id:expectedId,checkpoints,next_cursor:v.next_cursor as string|null};
 }

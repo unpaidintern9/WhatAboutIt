@@ -9,7 +9,7 @@ import {mediaWorkStatus} from "./media-work-scheduler";
 import {withLocalProjectSave} from "./local-project-save";
 import type {ReviewMediaInventory,ReviewMediaAsset} from "../shared/review-media";
 import type {TimelineDraft} from "../shared/timeline";
-import type {StudioAsset,StudioDraft,LocalPlanReview,LocalPlanAuthorization} from "../shared/studio-ai-v26-types";
+import type {StudioAsset,StudioDraft,LocalPlanReview,LocalPlanAuthorization,LocalPlanReceipt} from "../shared/studio-ai-v26-types";
 import {draftIdentity,stableJson,makeStudioPlan,applyStudioPlan,LOCAL26_CAPABILITIES,validateDraft} from "../shared/studio-ai-v26";
 const sha=(s:string)=>createHash("sha256").update(s).digest("hex");
 const safeId=(v:unknown):v is string=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,180}$/.test(v);
@@ -61,9 +61,10 @@ type Pending={review:LocalPlanReview;expected:string;allowQuantization:boolean};
 export class LocalStudio26Session {
  private pending?:Pending;
  private approved?:LocalPlanAuthorization;
+ private receipt?:LocalPlanReceipt;
  constructor(private readonly contents:WebContents,private readonly inventory:()=>ReviewMediaInventory|undefined,private readonly signal:AbortSignal){}
- clear(){this.pending=undefined;this.approved=undefined;}
- snapshot(){return {localReview:this.pending?.review,localAuthorization:this.approved};}
+ clear(){this.pending=undefined;this.approved=undefined;this.receipt=undefined;}
+ snapshot(){return {localReview:this.pending?.review,localAuthorization:this.approved,localReceipt:this.receipt};}
  private async attest(episodeId:string,expected:string){
   idle(this.signal);
   if(typeof expected!=="string"||expected.length>16*1024*1024)throw new Error("Invalid local draft identity.");
@@ -103,7 +104,7 @@ export class LocalStudio26Session {
   idle(this.signal);
   const window=BrowserWindow.fromWebContents(this.contents);
   if(!window||window.isDestroyed())throw new Error("Owner Studio window unavailable.");
-  const detail=p.review.plan.operations.map(op=>op.kind+" "+(op.start_ticks/90000).toFixed(3)+"–"+(op.end_ticks/90000).toFixed(3)+" s: "+op.reason).join("\n");
+  const detail=p.review.plan.operations.map(op=>op.kind+" "+op.start_ticks+"–"+op.end_ticks+" ticks "+("asset_id" in op?" · "+op.asset_id:"")+("gain" in op?" · gain "+op.gain+"×":"")+("brightness" in op?" · brightness "+op.brightness:"")+("text" in op?" · caption: "+op.text:"")+("layout" in op?" · "+op.layout:"")+": "+op.reason).join("\n")+"\n"+p.review.timing.filter(t=>t.rounding_error_ticks).map(t=>t.source_ticks+" ticks → "+t.milliseconds+" ms ("+t.rounding_error_ticks+" ticks)").join("\n");
   const answer=await dialog.showMessageBox(window,{type:"question",title:"Approve local editing proposal",message:"Apply the exact reviewed draft changes?",detail:detail+"\n\nPlan SHA-256: "+hash+"\nOriginal files remain unchanged. Existing Save and Undo are used.",buttons:["Cancel","Approve draft changes"],defaultId:0,cancelId:0,noLink:true});
   if(answer.response!==1)throw new Error("Approval cancelled. Nothing changed.");
   const {draft,before,media}=await this.attest(p.review.draft.episode_id,p.expected);
@@ -116,5 +117,15 @@ export class LocalStudio26Session {
   // This is a one-use handoff, NOT proof that the existing save queue has persisted a draft.
   this.approved={review:p.review,approved_at:at,expected_identity:p.expected,after_identity:draftIdentity(next),undo_reference:undo};
   this.pending=undefined;
+ }
+ async confirmSaved(hash:string,owner:string){
+  const a=this.approved;
+  if(!a||a.review.plan_hash!==hash||a.review.owner_scope!==owner)throw new Error("No matching approved local draft handoff.");
+  idle(this.signal);
+  const root=await episodeRoot(a.review.draft.episode_id),saved=await readSaved(root,a.review.draft.episode_id,a.after_identity);
+  if(saved.version!==Number(a.review.draft.draft_revision)+1)throw new Error("Saved revision differs from the approved plan.");
+  idle(this.signal);
+  this.receipt={plan_hash:hash,episode_id:a.review.draft.episode_id,source_revision:a.review.draft.source_revision,before_revision:a.review.draft.draft_revision,after_revision:String(saved.version),applied_operations:a.review.plan.operations,asset_hash_checks:a.review.draft.assets.map(x=>({asset_id:x.asset_id,sha256:x.sha256,verified:true})),undo_reference:a.undo_reference,timing:a.review.timing,quality_status:"EDITORIAL_REVIEW_REQUIRED",executor:"local-studio",owner_approved:false,save_status:"SAVED"};
+  this.approved=undefined;
  }
 }

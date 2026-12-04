@@ -5,7 +5,7 @@ import type { EditorialEvidence, ProductionEvidence } from "./studio-ai-evidence
 import type { ProducerExtras, PlaybackGrant, KnowledgeSource, KnowledgeMatch } from "./studio-ai-producer";
 import type {AiUploadState} from "./studio-ai-upload";
 import type {CloudTranscriptState} from "./studio-ai-transcript";
-import type {LocalPlanReview,LocalPlanAuthorization,CheckpointPage} from "./studio-ai-v26-types";
+import type {LocalPlanReview,LocalPlanAuthorization,LocalPlanReceipt,CheckpointPage} from "./studio-ai-v26-types";
 export type StudioAiMessage = { role: "user" | "assistant"; text: string; producer?: ProducerExtras; turnId?:string };
 export type StudioAiSnapshot = {
   signedIn: boolean;
@@ -52,6 +52,7 @@ export type StudioAiSnapshot = {
   maxSourceSeconds?:number;
   localReview?:LocalPlanReview;
   localAuthorization?:LocalPlanAuthorization;
+  localReceipt?:LocalPlanReceipt;
   checkpoints?:CheckpointPage;
 };
 export type StudioAiCommand =
@@ -72,6 +73,7 @@ export type StudioAiCommand =
   | {type:"editing-contract"}
   | {type:"local-plan-prepare";episodeId:string;expectedIdentity:string;operations:unknown;allowQuantization:boolean}
   | {type:"local-plan-approve";id:string;hash:string}
+  | {type:"local-plan-confirm-save";hash:string}
   | {type:"local-plan-clear"}
   | {type:"checkpoints";jobId:string;cursor?:string}
   | {type:"upload-choose"}

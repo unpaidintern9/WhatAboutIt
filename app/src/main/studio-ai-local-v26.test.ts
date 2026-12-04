@@ -1,0 +1,54 @@
+import {afterEach,beforeEach,describe,expect,it,vi} from "vitest";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import type {WebContents} from "electron";
+import type {ReviewMediaInventory} from "../shared/review-media";
+import {createTimelineDraft} from "../shared/timeline";
+import {applyStudioPlan,draftIdentity} from "../shared/studio-ai-v26";
+import {LocalStudio26Session} from "./studio-ai-local-v26";
+const mocks=vi.hoisted(()=>({root:"",capturing:0,response:1}));
+vi.mock("electron",()=>({dialog:{showMessageBox:async()=>({response:mocks.response})},BrowserWindow:{fromWebContents:()=>({isDestroyed:()=>false})}}));
+vi.mock("./config-service",()=>({getEpisodesRoot:()=>mocks.root}));
+vi.mock("./media-work-scheduler",()=>({mediaWorkStatus:()=>({capturing:mocks.capturing,finalizing:0,running:0})}));
+vi.mock("./local-project-save",()=>({withLocalProjectSave:async(_id:string,fn:()=>Promise<unknown>)=>fn()}));
+describe("Sprint 26 native source and saved-draft attestation",()=>{
+ let root:string,folder:string,original:string,media:ReviewMediaInventory,session:LocalStudio26Session;
+ const draft=createTimelineDraft({episodeId:"ep",durationMs:10000,deviceDefaults:{cameras:{},microphones:{}}});
+ const ops=[{kind:"cut",start_ticks:90000,end_ticks:180000,reason:"Owner reviewed interval",evidence_reference:"owner-reviewed"}];
+ beforeEach(async()=>{
+  mocks.capturing=0;mocks.response=1;root=await fs.mkdtemp(path.join(os.tmpdir(),"wai-verified-edit-"));mocks.root=root;folder=path.join(root,"ep");
+  await fs.mkdir(path.join(folder,"Session"),{recursive:true});await fs.mkdir(path.join(folder,"Program"));
+  original=path.join(folder,"Program","program.webm");await fs.writeFile(original,"native fixture bytes");
+  await fs.writeFile(path.join(folder,"metadata.json"),JSON.stringify({id:"ep"}));
+  await fs.writeFile(path.join(folder,"Session","draft-timeline.json"),JSON.stringify(draft));
+  const stat=await fs.stat(original);media={episodeId:"ep",episodeFolder:folder,loadedAt:"fixture",hasPlayableProgram:true,message:"fixture",program:{id:"program",label:"Program",kind:"program",relativePath:"Program/program.webm",filePath:original,status:"ready",message:"fixture",sourceVersion:[stat.size,stat.mtimeMs,stat.ctimeMs].join(":"),sizeBytes:stat.size,durationMs:10000},cameras:[],audio:[]};
+  session=new LocalStudio26Session({} as WebContents,()=>media,new AbortController().signal);
+ });
+ afterEach(async()=>{await fs.rm(root,{recursive:true,force:true});});
+ it("hashes native bytes, approves once, and reads the exact saved result without writing originals",async()=>{
+  await session.prepare("ep",draftIdentity(draft),ops,false,"owner");
+  const review=session.snapshot().localReview!;expect(review.execution_authorized).toBe(false);expect(review.draft.assets[0].sha256).toMatch(/^[a-f0-9]{64}$/);
+  await session.approve(review.id,review.plan_hash,"owner");const auth=session.snapshot().localAuthorization!;
+  expect(auth).toBeTruthy();expect(session.snapshot().localReview).toBeUndefined();expect(session.snapshot().localReceipt).toBeUndefined();
+  await expect(session.confirmSaved(review.plan_hash,"owner")).rejects.toThrow();
+  const next=applyStudioPlan(draft,review.draft,review.plan,false,auth.approved_at);
+  await fs.writeFile(path.join(folder,"Session","draft-timeline.json"),JSON.stringify(next));
+  await session.confirmSaved(review.plan_hash,"owner");expect(session.snapshot().localReceipt).toMatchObject({save_status:"SAVED",owner_approved:false,quality_status:"EDITORIAL_REVIEW_REQUIRED"});
+  expect(await fs.readFile(original,"utf8")).toBe("native fixture bytes");
+ });
+ it("rejects changed original after review",async()=>{
+  await session.prepare("ep",draftIdentity(draft),ops,false,"owner");const r=session.snapshot().localReview!;
+  await fs.writeFile(original,"changed source");await expect(session.approve(r.id,r.plan_hash,"owner")).rejects.toThrow();expect(session.snapshot().localAuthorization).toBeUndefined();
+ });
+ it("holds recording, wrong owner, outside-episode files, and imported source aliases",async()=>{
+  mocks.capturing=1;await expect(session.prepare("ep",draftIdentity(draft),ops,false,"owner")).rejects.toThrow();mocks.capturing=0;
+  await session.prepare("ep",draftIdentity(draft),ops,false,"owner");const r=session.snapshot().localReview!;await expect(session.approve(r.id,r.plan_hash,"another")).rejects.toThrow();
+  media={...media,program:{...media.program,filePath:path.join(root,"outside.webm")}};await expect(session.prepare("ep",draftIdentity(draft),ops,false,"owner")).rejects.toThrow();
+  media={...media,program:{...media.program,filePath:original}};await fs.writeFile(path.join(folder,"Session","imported-media.json"),"{}");await expect(session.prepare("ep",draftIdentity(draft),ops,false,"owner")).rejects.toThrow();
+ });
+ it("does not apply a cancelled approval or a changed persisted draft",async()=>{
+  await session.prepare("ep",draftIdentity(draft),ops,false,"owner");const r=session.snapshot().localReview!;mocks.response=0;await expect(session.approve(r.id,r.plan_hash,"owner")).rejects.toThrow();mocks.response=1;
+  await fs.writeFile(path.join(folder,"Session","draft-timeline.json"),JSON.stringify({...draft,version:2}));await expect(session.approve(r.id,r.plan_hash,"owner")).rejects.toThrow();expect(session.snapshot().localAuthorization).toBeUndefined();
+ });
+});

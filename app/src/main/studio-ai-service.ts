@@ -435,6 +435,9 @@ class DesktopAi {
           if(await this.localOwner()!==owner){this.local26.clear();throw new Error("Owner session changed.");}
           this.notice="Local proposal reverified. The editor must still compare its live draft and use the existing save queue.";break;
         }
+        case "local-plan-confirm-save": {
+          const owner=await this.localOwner();if(!digest(command.hash))throw new Error("Invalid local receipt reference.");await this.local26.confirmSaved(command.hash,owner);this.notice="Exact approved draft verified in existing local save. Creative and media acceptance remain separate.";break;
+        }
         case "local-plan-clear": {this.local26.clear();break;}
         case "checkpoints": {
           if(!jobId(command.jobId)||this.job?.id!==command.jobId)throw new Error("Select an authorized job.");
@@ -552,7 +555,7 @@ export function installStudioAiIpc() {
   ipcMain.handle("studio-ai:command", async (event, command: StudioAiCommand) => {
     const url = event.senderFrame?.url ?? "";
     if (!trusted.has(event.sender.id) || event.senderFrame !== event.sender.mainFrame || !(url.startsWith("file:") && /\/renderer\/index\.html(?:[?#]|$)/.test(url) || /^http:\/\/127\.0\.0\.1:5173(?:\/|$)/.test(url))) throw new Error("AI is available only inside the Studio window.");
-    if (!command || typeof command !== "object" || !["status","refresh","poll","new","logout","login","send","reopen","episodes","analyze","preferences","approve","execution","control","clip","job","preview","chats","history-more","history-change","memory","memory-change","prepared","continuation","job-control","turn-details","knowledge-list","knowledge-search","knowledge-read","knowledge-save","knowledge-delete","upload-choose","upload-begin","upload-next","upload-abort","transcript-page","editing-contract","local-plan-prepare","local-plan-approve","local-plan-clear","checkpoints"].includes(command.type)) throw new Error("Invalid AI command.");
+    if (!command || typeof command !== "object" || !["status","refresh","poll","new","logout","login","send","reopen","episodes","analyze","preferences","approve","execution","control","clip","job","preview","chats","history-more","history-change","memory","memory-change","prepared","continuation","job-control","turn-details","knowledge-list","knowledge-search","knowledge-read","knowledge-save","knowledge-delete","upload-choose","upload-begin","upload-next","upload-abort","transcript-page","editing-contract","local-plan-prepare","local-plan-approve","local-plan-confirm-save","local-plan-clear","checkpoints"].includes(command.type)) throw new Error("Invalid AI command.");
     let client = windows.get(event.sender.id);
     if (!client) { client = new DesktopAi(event.sender); windows.set(event.sender.id,client); }
     return client.run(command);
