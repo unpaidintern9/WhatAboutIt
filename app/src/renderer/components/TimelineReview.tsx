@@ -88,6 +88,7 @@ interface TimelineReviewProps {
   onExport: () => void;
   onOpenEpisodeFolder?: () => void;
   onAutoEdit: () => void;
+  onAskAi?: () => void;
   onImportMedia?: (slot: ReviewMediaImportSlot) => Promise<string>;
   importProgress?: ReviewMediaImportProgress;
   onCancelImport?: (slot: ReviewMediaImportSlot) => Promise<void>;
@@ -152,6 +153,7 @@ export function TimelineReview({
   onExport,
   onOpenEpisodeFolder,
   onAutoEdit,
+  onAskAi,
   onImportMedia,
   importProgress,
   onCancelImport,
@@ -933,6 +935,7 @@ export function TimelineReview({
               <button type="button" className="review-panel-toggle" aria-expanded={inspectorOpen} onClick={(event) => { setInspectorOpen(!inspectorOpen); closeReviewWorkspaceMenu(event.currentTarget); }}>
                 {inspectorOpen ? "Hide panels" : "Show panels"}
               </button>
+              {onAskAi&&<button type="button" onClick={(event)=>{closeReviewWorkspaceMenu(event.currentTarget);onAskAi();}}><Sparkles size={16}/> Ask AI about this episode</button>}
               <button type="button" aria-pressed={advancedEditing} onClick={(event) => { setAdvancedEditing(!advancedEditing); closeReviewWorkspaceMenu(event.currentTarget); }}>{advancedEditing ? "Simple tools" : "Advanced tools"}</button>
               <button type="button" data-review-advanced onClick={(event) => { onDraftChange(setTimelineEditMode(draft, "manual")); closeReviewWorkspaceMenu(event.currentTarget); }} className={draft.editMode === "manual" ? "selected" : ""}>
                 <MousePointer2 size={16} /> Manual

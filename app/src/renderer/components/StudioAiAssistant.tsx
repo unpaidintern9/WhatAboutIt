@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { StudioAiCommand, StudioAiSnapshot } from "../../shared/studio-ai";
-import type { TimelineDraft } from "../../shared/timeline";
-import type { LocalCaptionCut } from "../../shared/studio-ai-local-edit";
+import { StudioAiLocalTools, type LocalToolsProps } from "./StudioAiLocalTools";
 import { terminalExecution } from "../../shared/studio-ai-production";
 import { StudioAiProductionPanel } from "./StudioAiProductionPanel";
 
-type Props = { invoke?: (command: StudioAiCommand) => Promise<StudioAiSnapshot>; episode?: { id: string; title: string }; draft?: TimelineDraft; onCut?: (request: LocalCaptionCut) => void; };
-export function StudioAiAssistant({ invoke, episode, draft, onCut }: Props) {
+type Props = { invoke?: (command: StudioAiCommand) => Promise<StudioAiSnapshot>; episode?: { id: string; title: string }; localTools?: LocalToolsProps; };
+export function StudioAiAssistant({ invoke, episode, localTools }: Props) {
   const [state,setState] = useState<StudioAiSnapshot>();
   const [code,setCode] = useState("");
   const [message,setMessage] = useState("");
@@ -17,7 +16,7 @@ export function StudioAiAssistant({ invoke, episode, draft, onCut }: Props) {
   const [error,setError] = useState("");
   const [cloudEpisode,setCloudEpisode]=useState<{id:string;title:string}>();
   const [query,setQuery]=useState("");
-  const [localSearch,setLocalSearch]=useState("");
+  const [localOpen,setLocalOpen]=useState(false);
   const [runRef,setRunRef]=useState("");
   const [remember,setRemember]=useState(false);
   const [savedRefs,setSavedRefs]=useState<string[]>([]);
@@ -59,6 +58,8 @@ export function StudioAiAssistant({ invoke, episode, draft, onCut }: Props) {
   }
   return <section className="view-stack studio-ai-view" aria-label="AI Assistant">
     <header className="studio-ai-header"><div><p className="eyebrow">What About It?</p><h2>AI Assistant</h2><p>Chat, plan and explore your episodes.</p></div>{state?.signedIn&&<button type="button" onClick={()=>void act({type:"logout"})} disabled={busy}>Sign out</button>}</header>
+    {localTools&&<div className="studio-ai-tools"><button type="button" aria-expanded={localOpen} onClick={()=>setLocalOpen(x=>!x)}>Local recordings</button></div>}
+    {localOpen&&localTools&&<StudioAiLocalTools {...localTools} onAsk={state?.signedIn?text=>{setUseEpisode(false);setMessage(text);}:undefined}/>}
     {!invoke?<p role="status">The private AI service is available in the desktop application. Your existing Studio tools are unchanged.</p>:<>
       <p role="status" aria-live="polite" className="studio-ai-notice">{error||state?.notice||"Checking AI connection…"}</p>
       {!state?.signedIn?<form className="studio-ai-login" onSubmit={e=>{e.preventDefault();const value=code;setCode("");void act({type:"login",code:value});}}><label>Private access code<input type="password" autoComplete="off" value={code} maxLength={256} onChange={e=>setCode(e.target.value)} required /></label><button className="studio-ai-primary" disabled={busy||!code.trim()}>Connect</button></form>:<>
@@ -76,7 +77,6 @@ export function StudioAiAssistant({ invoke, episode, draft, onCut }: Props) {
           <form className="studio-ai-tools" onSubmit={e=>{e.preventDefault();void act({type:"execution",executionId:runRef.trim()});}}><label>Previous production reference<input value={runRef} pattern="[a-f0-9]{32}" onChange={e=>setRunRef(e.target.value)} required/></label><button disabled={locked}>Open run</button></form>
           <details><summary>Production prompts</summary>{["Find the best moments from this episode; reuse verified transcript coverage.","Propose speaker-directed camera changes and stable portrait framing.","Propose reversible filler-word and pause cleanup; preserve natural speech.","Prepare a supported audio-enhancement plan; preserve original voices.","Assess supported visual enhancement and explain any unsupported lighting or color tools.","Prepare timed captions with the brand's pink highlights only where word timing is trustworthy.","Prepare a cold open and social copy. Do not add a brand intro or outro without my selected asset."].map(t=><button type="button" key={t} disabled={locked} onClick={()=>setMessage(t)}>{t.split(";")[0]}</button>)}</details>
         </details>
-        {draft&&draft.episodeId===episode?.id&&onCut&&<details className="studio-ai-projects"><summary>Local transcript editing</summary><p>Uses the current local caption draft. Cuts are reversible in Review. Cloud timestamps are not imported into the local timeline.</p><label>Search local captions<input type="search" value={localSearch} onChange={e=>setLocalSearch(e.target.value)}/></label>{draft.captions.filter(c=>c.text.toLowerCase().includes(localSearch.toLowerCase())).slice(0,30).map(c=><div className="studio-ai-reel" key={c.id}><span>{(c.startMs/1000).toFixed(1)}s · {c.text}</span><button type="button" disabled={locked} onClick={()=>{if(draft.episodeId&&window.confirm("Remove this exact caption interval from the program draft? You can undo it in Review.")){try{onCut({episodeId:draft.episodeId,draftVersion:draft.version,cue:c});}catch(e){setError(e instanceof Error?e.message:"Could not apply cut.");}}}}>Propose & cut</button></div>)}{!draft.captions.length&&<p>No local captions. Use existing transcription in Review first.</p>}</details>}
         <div className="studio-ai-thread" aria-label="Conversation" aria-live="polite">
           {!state.messages.length&&<p className="studio-ai-empty">What are we creating today?</p>}
           {state.messages.map((row,i)=><article key={i} className={"studio-ai-message "+row.role}><strong>{row.role==="user"?"You":"Studio"}</strong><p>{row.text}</p></article>)}
