@@ -26,3 +26,28 @@
 .studio-ai-composer .studio-ai-context { flex-direction: row; align-items: center; font-size: 12px; }
 .studio-ai-composer input[type=checkbox] { accent-color: var(--color-primary); }
 .studio-ai-view :is(button,input,textarea,summary):focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+
+/* Additive production review cards; existing Studio navigation/layout are untouched. */
+.studio-ai-production { display: grid; gap: 12px; min-width: 0; }
+.studio-ai-production:empty { display:none; }
+.studio-ai-card,.studio-ai-projects { border:1px solid var(--color-border); background:var(--color-surface); border-radius:12px; padding:14px; min-width:0; }
+.studio-ai-card-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.studio-ai-card-heading h3 { font-family:var(--font-heading); margin:4px 0; font-size:20px; }
+.studio-ai-card-heading small { color:var(--color-accent); font-size:11px; }
+.studio-ai-card-heading > span,.studio-ai-card-heading > strong,.studio-ai-subtle { color:var(--color-mutedText); font-size:12px; }
+.studio-ai-coverage { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-block:12px; }
+.studio-ai-coverage > div { display:grid; grid-template-columns:1fr auto; gap:5px; font-size:12px; }
+.studio-ai-card progress { width:100%; accent-color:var(--color-primary); grid-column:1/-1; height:7px; }
+.studio-ai-card p,.studio-ai-projects p { font-size:13px; line-height:1.5; margin:8px 0; overflow-wrap:anywhere; }
+.studio-ai-card ol { font-size:13px; padding-left:20px; margin:10px 0; }
+.studio-ai-card li { margin:6px 0; }
+.studio-ai-card details,.studio-ai-projects details { margin-top:8px; }
+.studio-ai-highlight { border-top:1px solid var(--color-border); margin-top:8px; padding-top:8px; }
+.studio-ai-highlight small { display:block; color:var(--color-mutedText); }
+.studio-ai-reel { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:9px 0; border-bottom:1px solid var(--color-border); font-size:12px; }
+.studio-ai-reel span { flex:1; min-width:0; color:var(--color-mutedText); overflow-wrap:anywhere; }
+.studio-ai-view .studio-ai-thread { max-height:55vh; }
+.studio-ai-projects > summary { cursor:pointer; border:0; padding:0; }
+.studio-ai-projects button,.studio-ai-card > button { margin:5px 6px 0 0; }
+.studio-ai-projects > label { margin-top:8px; }
+@media(max-width:700px){.studio-ai-coverage { grid-template-columns:1fr; }}

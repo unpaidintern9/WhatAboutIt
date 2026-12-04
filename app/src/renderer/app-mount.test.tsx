@@ -127,7 +127,8 @@ describe("app mount", () => {
     expect(secondary?.textContent).toContain("Settings");
     expect(secondary?.textContent).toContain("Learn");
     expect(secondary?.textContent).toContain("More");
-    expect(secondary?.querySelectorAll("button")).toHaveLength(3);
+    expect(secondary?.querySelectorAll("button")).toHaveLength(4);
+    expect(secondary?.textContent).toContain("AI Assistant");
     expect(host.textContent).not.toContain("Advanced diagnostics");
 
     const workspace = host.querySelector<HTMLElement>(".workspace");

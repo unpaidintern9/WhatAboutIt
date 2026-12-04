@@ -192,6 +192,7 @@ class DesktopAi {
         }
         case "approve": {
           if(this.pending||!this.plan||!this.conversation||!this.previous||!digest(command.hash)||command.hash!==this.plan.hash||!money(command.maxUsd)||command.maxUsd!==this.plan.estimatedUsd)throw new Error("Review the exact current plan and estimate first.");
+          if(!this.planSource)throw new Error("Select an authorized Studio episode and request a new production plan before starting processing.");
           if(this.execution && this.execution.status!=="approved")throw new Error("This plan already has a production receipt. Open its status.");
           if(this.approval && (this.approval.hash!==command.hash || this.approval.cost!==command.maxUsd))throw new Error("An earlier approval needs reconciliation.");
           if(this.planSource){const m=await this.manifest(this.planSource.id);if(m.published_revision!==this.planSource.revision)throw new Error("Recording changed since planning. Request a new plan.");}
@@ -206,13 +207,13 @@ class DesktopAi {
             const a=await this.request(path+"/approve",{plan_hash:command.hash,max_usd:command.maxUsd,idempotency_key:this.approval.key});
             this.approval.id=ref(a.id);
           }
-          const id=this.approval.id;
+          const id=this.approval?.id;
           if(!id)throw new Error("No approval receipt. Check before retrying.");
           await this.readExecution(id);
           if(this.execution?.status==="approved"){
             const work=mediaWorkStatus();
             if(work.capturing>0||work.finalizing>0)throw new Error("Finish recording before starting approved processing.");
-            if(this.approval.source){const m=await this.manifest(this.approval.source.id);if(m.published_revision!==this.approval.source.revision)throw new Error("Recording revision changed before execution.");}
+            if(this.approval?.source){const m=await this.manifest(this.approval.source.id);if(m.published_revision!==this.approval.source.revision)throw new Error("Recording revision changed before execution.");}
             if((await this.request("/v1/capabilities")).processing_window_open!==true)throw new Error("Processing admission is closed. Your approval reference is retained.");
             await this.request(path+"/execute",{execution_id:id});
             await this.readExecution(id);

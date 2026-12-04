@@ -42,6 +42,7 @@ import "./studio-clean.css";
 import "./studio-brand.css";
 import "./studio-ai.css";
 import { StudioAiAssistant } from "./components/StudioAiAssistant";
+import { applyLocalCaptionCut } from "../shared/studio-ai-local-edit";
 
 type View = "tools" | "home" | "new-episode" | "device-setup" | "recording" | "timeline-review" | "auto-edit-review" | "export" | "hardware-test" | "settings" | "learn" | "practice" | "theme-editor" | "ai-assistant";
 type TimelineSaveState = "saved" | "saving" | "failed";
@@ -1872,7 +1873,7 @@ export default function App() {
         )}
         {episodeActionError && <div role="alert" className="studio-notice needs-attention">{episodeActionError}</div>}
         {view === "home" && <HomeView episodes={episodes} cameraReady={selectedCameraReady} microphoneReady={selectedMicrophoneReady} onNewEpisode={() => void startNewEpisode()} onStudioSetup={() => setView("device-setup")} onOpenEpisode={(episode) => void openEpisode(episode)} onDeleteEpisode={(episode) => void deleteEpisode(episode)} deletingEpisodeId={deletingEpisodeId} deletionBlocked={recordingService.hasActiveCapture()} />}
-        {view === "ai-assistant" && <StudioAiAssistant invoke={studio.aiCommand} episode={activeEpisode} />}
+        {view === "ai-assistant" && <StudioAiAssistant invoke={studio.aiCommand} episode={activeEpisode} draft={timelineDraft} onCut={request=>{if(recordingService.hasActiveCapture()||reviewMediaLoading||activeEpisodeRef.current?.id!==request.episodeId)throw new Error("Finish recording or loading the current episode first.");queueTimelineDraftChange(applyLocalCaptionCut(timelineDraft,request));setView("timeline-review");}} />}
         {view === "new-episode" && <NewEpisodeView title={title} guestName={guestName} description={description} setTitle={setTitle} setGuestName={setGuestName} setDescription={setDescription} createEpisode={createEpisode} onBack={() => setView("home")} onNext={() => setView("device-setup")} />}
         {view === "device-setup" && (
           <div className="view-stack">
