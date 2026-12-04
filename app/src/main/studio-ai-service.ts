@@ -317,7 +317,8 @@ class DesktopAi {
           if(m.published_revision!==a.revision)throw new Error("Episode revision changed. Reload analysis.");
           const page=await this.request("/v1/episodes/"+command.parentId+"/transcript?cursor="+cursor+"&limit=4");
           if(page.episode_id!==command.parentId||!Array.isArray(page.pages))throw new Error("Transcript source mismatch.");
-          let incoming:CloudTranscriptState["rows"]=[],rejected=0,reused=0;
+          const incoming:CloudTranscriptState["rows"]=[];
+          let rejected=0,reused=0;
           for(const value of page.pages){const mapped=mapVerifiedPage(source,command.parentId,value);if(!mapped){rejected++;continue;}incoming.push(...mapped.rows);if(mapped.reused)reused++;}
           const fresh=await this.manifest(a.id);if(fresh.published_revision!==a.revision)throw new Error("Source revision changed while reading transcript.");
           const prior=cursor>0?this.transcript:undefined;
