@@ -2,11 +2,10 @@
 
 Visual direction:
 
-- Vintage Americana.
-- Nashville recording studio.
-- Deep red, warm cream, black leather, aged paper, brass accents.
-- Bold block typography and handwritten accent typography.
-- Cute, spunky, confident, no-filter personality.
+- Current website: dark plum, bright pink, soft blush, ivory.
+- Editorial serif headlines and readable sans-serif controls.
+- Official logo and website artwork; understated effects in editing areas.
+- Previous default available as Legacy Studio.
 
 Image rule:
 

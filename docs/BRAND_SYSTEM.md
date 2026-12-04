@@ -6,21 +6,7 @@ The product should be recognizable as What About It? Studio from a screenshot be
 
 ## Default Theme Direction
 
-- Vintage Americana.
-- Nashville recording studio.
-- Warm, welcoming, and confident.
-- Deep reds.
-- Warm creams.
-- Rich blacks.
-- Leather.
-- Aged paper.
-- Brass accents.
-- Subtle textures.
-- Bold display typography.
-- Handwritten accent typography.
-- Large tactile buttons.
-- Friendly conversational wording.
-- Personality over corporate minimalism.
+The current public website (https://whataboutitpod.com) and AI frontend are the branding authority. Use deep plum, pink, blush, ivory, soft borders, editorial serif headings and legible Inter/system body typography. Reuse approved website assets locally. Limit decorative glow and textures in production workspaces; preserve timeline, recording and export geometry. The previous appearance remains available as Legacy Studio.
 
 ## Theme Engine Requirement
 
@@ -37,7 +23,8 @@ Theme options include:
 
 ## Built-In Themes
 
-- What About It? (Default)
+- What About It? (Default — current website identity)
+- Legacy Studio (previous default)
 - Midnight Studio
 - Clean Slate
 - Cabin Sessions

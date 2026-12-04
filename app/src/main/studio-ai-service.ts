@@ -24,6 +24,7 @@ class DesktopAi {
   private notice = "Sign in to your private AI workspace.";
   busy = false;
   private disposed = false;
+  private readonly lifetime = new AbortController();
   snapshot(): StudioAiSnapshot {
     return { signedIn: this.signedIn, available: this.available, messages: [...this.messages], conversationId: this.conversation, recent: [...this.recent], pending: !!this.pending, notice: this.notice, plan: this.plan };
   }
@@ -34,7 +35,7 @@ class DesktopAi {
     if (auth && this.token) headers.authorization = "Bearer " + this.token;
     let response: Response;
     try {
-      response = await this.transport.fetch(AI_GATEWAY + path, { method: body ? "POST" : "GET", headers, body: body ? JSON.stringify(body) : undefined, credentials: "include", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(15000) });
+      response = await this.transport.fetch(AI_GATEWAY + path, { method: body ? "POST" : "GET", headers, body: body ? JSON.stringify(body) : undefined, credentials: "include", redirect: "error", cache: "no-store", signal: AbortSignal.any([AbortSignal.timeout(15000),this.lifetime.signal]) });
     } catch { throw new Error("AI connection unavailable. Existing Studio tools still work offline."); }
     if (this.disposed) throw new Error("Studio window closed.");
     if (response.status === 401) { this.token = ""; this.expires = 0; this.signedIn = false; this.available = false; throw new Error("AI sign-in expired or access was denied. Sign in again."); }
@@ -42,7 +43,7 @@ class DesktopAi {
     if (Number(response.headers.get("content-length") ?? 0) > 2000000) throw new Error("AI response exceeded its size limit.");
     const raw = await response.text();
     if (raw.length > 2000000) throw new Error("AI response exceeded its size limit.");
-    return obj(JSON.parse(raw));
+    try { return obj(JSON.parse(raw)); } catch { throw new Error("The AI gateway returned an unreadable response."); }
   }
   private setToken(value: Json) {
     if (typeof value.access_token !== "string" || value.access_token.length > 4096 || !value.access_token || typeof value.token_expires_at !== "number" || value.token_expires_at * 1000 <= Date.now()) throw new Error("Invalid AI session response.");
@@ -57,7 +58,7 @@ class DesktopAi {
   private resetConversation() { this.messages = []; this.conversation = undefined; this.previous = undefined; this.pending = undefined; this.plan = undefined; }
   private remember(id: string) { this.recent = [id,...this.recent.filter(x=>x!==id)].slice(0,30); }
   async dispose() {
-    this.disposed = true; this.token = ""; this.signedIn = false; this.available = false; this.resetConversation(); this.recent = [];
+    this.disposed = true; this.lifetime.abort(); this.token = ""; this.signedIn = false; this.available = false; this.resetConversation(); this.recent = [];
     await this.transport.clearStorageData({ storages: ["cookies"] }).catch(()=>undefined);
   }
   async run(command: StudioAiCommand): Promise<StudioAiSnapshot> {
