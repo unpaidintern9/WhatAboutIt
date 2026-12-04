@@ -65,16 +65,36 @@ export function reelRenderArgs(plan:ReelPlan,files:Record<string,string>,caption
  const ids=[plan.cameraA,plan.cameraB,...(plan.wideCamera?[plan.wideCamera]:[]),plan.micA,plan.micB],duration=plan.endMs-plan.startMs,inputs:string[]=[];
  for(const id of ids){const src=plan.sourceChecks.find(s=>s.id===id);if(!src||!files[id])throw Error("Missing bound reel source.");inputs.push("-ss",seconds(plan.startMs+src.offsetMs),"-t",seconds(duration),"-i",files[id]);}
  const f:string[]=[],labels:string[]=[];
- const shotPart=(id:string,shot:ReelShot,height:number,label:string)=>{
-  const src=plan.sourceChecks.find(s=>s.id===id)!;
-  f.push("["+ids.indexOf(id)+":v:0]setpts=PTS-STARTPTS,trim=start="+seconds(shot.startMs)+":end="+seconds(shot.endMs)+",setpts=PTS-STARTPTS,fps=30,scale=1080:"+height+":force_original_aspect_ratio=increase,crop=1080:"+height+":(in_w-out_w)*"+src.focusX.toFixed(4)+":(in_h-out_h)*"+src.focusY.toFixed(4)+",setsar=1,format=yuv420p["+label+"]");
- };
  if(!plan.shots.length||plan.shots[0].startMs!==0||plan.shots.at(-1)?.endMs!==duration||plan.shots.some((s,i)=>s.endMs<=s.startMs||s.startMs%100||s.endMs%100||i>0&&s.startMs!==plan.shots[i-1].endMs))throw Error("Shot intervals must exactly cover the requested reel.");
- plan.shots.forEach((shot,i)=>{const label="shot"+i;if(shot.layout==="stack"){shotPart(plan.cameraA,shot,960,"top"+i);shotPart(plan.cameraB,shot,960,"bottom"+i);f.push("[top"+i+"][bottom"+i+"]vstack=inputs=2:shortest=1["+label+"]");}else{const id=shot.layout==="speaker-a"?plan.cameraA:shot.layout==="speaker-b"?plan.cameraB:plan.wideCamera;if(!id)throw Error("Wide source not confirmed.");shotPart(id,shot,1920,label);}labels.push("["+label+"]");});
+ // Normalize each physical camera once, then explicitly fan out to the reviewed shot branches.
+ // All permitted shot boundaries are exact integer frames at 30 fps.
+ const shotCameras=(shot:ReelShot):string[]=>{
+  if(shot.layout==="stack")return [plan.cameraA,plan.cameraB];
+  const id=shot.layout==="speaker-a"?plan.cameraA:shot.layout==="speaker-b"?plan.cameraB:plan.wideCamera;
+  if(!id)throw Error("Wide source not confirmed.");
+  return [id];
+ };
+ const cameras=[plan.cameraA,plan.cameraB,...(plan.wideCamera?[plan.wideCamera]:[])];
+ for(const id of cameras){
+  const indices=plan.shots.flatMap((shot,i)=>shotCameras(shot).includes(id)?[i]:[]);
+  if(!indices.length)continue;
+  const pads=indices.map(i=>"[cam"+ids.indexOf(id)+"s"+i+"]").join("");
+  f.push("["+ids.indexOf(id)+":v:0]setpts=PTS-STARTPTS,fps=30,settb=1/30,setpts=N"+(indices.length>1?",split="+indices.length:"")+pads);
+ }
+ const shotPart=(id:string,shot:ReelShot,i:number,height:number,label:string)=>{
+  const src=plan.sourceChecks.find(s=>s.id===id)!;
+  f.push("[cam"+ids.indexOf(id)+"s"+i+"]trim=start_frame="+(shot.startMs*30/1000)+":end_frame="+(shot.endMs*30/1000)+",setpts=PTS-STARTPTS,scale=1080:"+height+":force_original_aspect_ratio=increase,crop=1080:"+height+":(in_w-out_w)*"+src.focusX.toFixed(4)+":(in_h-out_h)*"+src.focusY.toFixed(4)+",setsar=1,format=yuv420p["+label+"]");
+ };
+ plan.shots.forEach((shot,i)=>{
+  const label="shot"+i,selected=shotCameras(shot);
+  if(shot.layout==="stack"){shotPart(selected[0],shot,i,960,"top"+i);shotPart(selected[1],shot,i,960,"bottom"+i);f.push("[top"+i+"][bottom"+i+"]vstack=inputs=2:shortest=1["+label+"]");}
+  else shotPart(selected[0],shot,i,1920,label);
+  labels.push("["+label+"]");
+ });
  f.push(labels.join("")+"concat=n="+labels.length+":v=1:a=0[vbase]");
- f.push("[vbase]"+(captionFile?"ass=filename="+escapeReelFilterPath(captionFile)+",":"")+"format=yuv420p[vout]");
+ f.push("[vbase]settb=1/30,setpts=N,"+(captionFile?"ass=filename="+escapeReelFilterPath(captionFile)+",":"")+"format=yuv420p[vout]");
  const audioIds=[plan.micA,plan.micB];
  audioIds.forEach((id,i)=>f.push("["+ids.indexOf(id)+":a:0]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=mono,highpass=f=75,lowpass=f=12000[a"+i+"]"));
  f.push("[a0][a1]amix=inputs=2:duration=shortest:dropout_transition=0,alimiter=limit=0.95,aresample=48000[aout]");
- return ["-y","-v","error",...inputs,"-filter_complex",f.join(";"),"-map","[vout]","-map","[aout]","-c:v","libx264","-preset","veryfast","-crf","20","-pix_fmt","yuv420p","-c:a","aac","-b:a","192k","-ar","48000","-ac","2","-t",seconds(duration),"-movflags","+faststart",output];
+ return ["-y","-v","error",...inputs,"-filter_complex",f.join(";"),"-map","[vout]","-map","[aout]","-r","30","-c:v","libx264","-preset","veryfast","-crf","20","-pix_fmt","yuv420p","-c:a","aac","-b:a","192k","-ar","48000","-ac","2","-t",seconds(duration),"-movflags","+faststart",output];
 }

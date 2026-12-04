@@ -23,10 +23,26 @@ describe("real synchronized portrait reel",()=>{
    const ass=path.join(folder,"caption proof.ass"),output=path.join(folder,"out.mp4");await fs.writeFile(ass,reelAss(plan.captions));await runFfmpeg(reelRenderArgs(plan,files,ass,output),tools);
    const p=JSON.parse((await runFfprobe(["-v","error","-show_streams","-show_format","-of","json",output],tools)).stdout) as {streams:{codec_type:string;width?:number;height?:number;nb_frames?:string;avg_frame_rate?:string;duration?:string}[];format:{duration:string}};
    const video=p.streams.find(s=>s.codec_type==="video"),audio=p.streams.find(s=>s.codec_type==="audio");expect(video).toMatchObject({width:1080,height:1920,nb_frames:"90",avg_frame_rate:"30/1"});expect(Math.abs(Number(audio?.duration)-3)).toBeLessThan(.07);expect(Math.abs(Number(p.format.duration)-3)).toBeLessThan(.07);
-   // Sample the center of each half in the middle stacked interval. Actual decoded colors prove two distinct feeds.
-   const pixel=async(time:string,x:number,y:number)=>{const dst=path.join(folder,"pixel-"+time+"-"+y+".raw");await runFfmpeg(["-y","-v","error","-ss",time,"-i",output,"-frames:v","1","-vf","crop=2:2:"+x+":"+y+",format=rgb24","-f","rawvideo",dst],tools);return fs.readFile(dst);};
-   const top=await pixel("1.5",540,400),bottom=await pixel("1.5",540,1300),wide=await pixel("2.5",540,400);
-   expect(top[0]).toBeGreaterThan(180);expect(top[2]).toBeLessThan(60);expect(bottom[2]).toBeGreaterThan(180);expect(bottom[0]).toBeLessThan(60);expect(wide[1]).toBeGreaterThan(90);
+   // Decode exact frame indices from the beginning, not input-side keyframe seeking.
+   // This checks the actual source and layout at both switch boundaries and in each shot.
+   const pixel=async(file:string,frame:number,x:number,y:number,label:string)=>{
+    const dst=path.join(folder,"pixel-"+label+".raw");
+    await runFfmpeg(["-y","-v","error","-i",file,"-vf","select=eq(n\\,"+frame+"),crop=2:2:"+x+":"+y+",format=rgb24","-frames:v","1","-f","rawvideo",dst],tools);
+    const bytes=await fs.readFile(dst);expect(bytes.length,label+" decoded RGB bytes").toBe(12);
+    return [bytes[0],bytes[1],bytes[2]];
+   };
+   const assertColor=(p:number[],color:"red"|"blue"|"green",label:string)=>{
+    const channel=color==="red"?0:color==="green"?1:2;
+    expect(p[channel],label+" RGB "+p.join(",")).toBeGreaterThan(color==="green"?90:180);
+    for(const i of [0,1,2])if(i!==channel)expect(p[i],label+" RGB "+p.join(",")).toBeLessThan(60);
+   };
+   assertColor(await pixel(files.wide,75,100,100,"wide-original"),"green","Original wide input");
+   for(const frame of [0,15,29])assertColor(await pixel(output,frame,540,400,"focus-"+frame),"red","Focus A frame "+frame);
+   for(const frame of [30,45,59]){
+    assertColor(await pixel(output,frame,540,400,"top-"+frame),"red","Stack top frame "+frame);
+    assertColor(await pixel(output,frame,540,1300,"bottom-"+frame),"blue","Stack bottom frame "+frame);
+   }
+   for(const frame of [60,75,89])assertColor(await pixel(output,frame,540,400,"wide-"+frame),"green","Wide frame "+frame);
    await runFfmpeg(["-v","error","-i",output,"-map","0:v:0","-map","0:a:0","-f","null","-"],tools);
    for(const source of sources)expect(createHash("sha256").update(await fs.readFile(files[source.id])).digest("hex")).toBe(source.sha256);
   }finally{await fs.rm(folder,{recursive:true,force:true});}
