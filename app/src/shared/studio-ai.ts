@@ -3,6 +3,7 @@ import type { AiEpisode, AiEpisodeAnalysis, AiPlan, AiExecution, AiJob, AiPrefer
 import type { AiChatSummary, AiHistoryTurn, AiMemorySettings, AiResultReference } from "./studio-ai-history";
 import type { EditorialEvidence, ProductionEvidence } from "./studio-ai-evidence";
 import type { ProducerExtras, PlaybackGrant, KnowledgeSource, KnowledgeMatch } from "./studio-ai-producer";
+import type {AiUploadState} from "./studio-ai-upload";
 export type StudioAiMessage = { role: "user" | "assistant"; text: string; producer?: ProducerExtras; turnId?:string };
 export type StudioAiSnapshot = {
   signedIn: boolean;
@@ -42,11 +43,12 @@ export type StudioAiSnapshot = {
   knowledgeText?:{id:string;text:string;revision:number;hasIntervals:boolean};
   capabilities?:string[];
   selectedResult?:string;
+  upload?:AiUploadState;
 };
 export type StudioAiCommand =
   | { type: "status" | "refresh" | "poll" | "new" | "logout" }
   | { type: "login"; code: string }
-  | { type: "send"; message: string; episodeId?: string; indexable?:boolean; resultId?:string }
+  | { type: "send"; message: string; episodeId?: string; indexable?:boolean; resultId?:string;uploadId?:string }
   | { type: "reopen"; conversationId: string }
   | { type: "episodes"; query: string; cursor?: string }
   | { type: "analyze"; episodeId: string }
@@ -57,6 +59,10 @@ export type StudioAiCommand =
   | { type: "job"; jobId: string }
   | { type: "preview"; jobId: string; external?:boolean }
   | {type:"turn-details";turnId:string}
+  | {type:"upload-choose"}
+  | {type:"upload-begin";resumeId?:string}
+  | {type:"upload-next"}
+  | {type:"upload-abort"}
   | {type:"knowledge-list"}
   | {type:"knowledge-search";query:string}
   | {type:"knowledge-read";id:string}
@@ -74,7 +80,7 @@ export type StudioAiCommand =
 export const AI_GATEWAY = "https://whataboutit-ai-gateway.whataboutit-collab.workers.dev";
 export const validAiReference = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{32}$/.test(value);
 export const validStudioEpisode = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{1,180}$/.test(value);
-export function aiContext(episodeId: string | undefined, inherited: boolean, _history: StudioAiMessage[], indexable=true, resultId?:string) {
+export function aiContext(episodeId: string | undefined, inherited: boolean, _history: StudioAiMessage[], indexable=true, resultId?:string, uploadId?:string) {
   // Current gateway resolves durable history itself. Never resend old chat text or replace inherited context with an empty object.
-  return { ...(resultId?{project:{episode_id:null,studio_episode_id:null,audio_upload_ids:[],job_ids:[resultId]}}:episodeId ? { project:{episode_id:null,studio_episode_id:episodeId,audio_upload_ids:[],job_ids:[]} } : inherited ? {} : {project:{episode_id:null,studio_episode_id:null,audio_upload_ids:[],job_ids:[]}}),approved_preferences:{},...(!indexable?{memory:{indexable:false}}:{}) };
+  return { ...(uploadId?{project:{episode_id:null,studio_episode_id:null,audio_upload_ids:[uploadId],job_ids:[]}}:resultId?{project:{episode_id:null,studio_episode_id:null,audio_upload_ids:[],job_ids:[resultId]}}:episodeId ? { project:{episode_id:null,studio_episode_id:episodeId,audio_upload_ids:[],job_ids:[]} } : inherited ? {} : {project:{episode_id:null,studio_episode_id:null,audio_upload_ids:[],job_ids:[]}}),approved_preferences:{},...(!indexable?{memory:{indexable:false}}:{}) };
 }

@@ -4,7 +4,7 @@ import type {StudioAiCommand} from "../../shared/studio-ai";
 const time=(n:number)=>{const s=Math.floor(n/90000);return Math.floor(s/60)+":"+String(s%60).padStart(2,"0");};
 function Quote({name,span}:{name:string;span:GroundedSpan}){return <div className="studio-ai-quote"><small>{name} · {time(span.startTicks)}–{time(span.endTicks)}</small><blockquote>{span.quote}</blockquote></div>;}
 export function StudioAiMedia({grant,jobId,busy,act}:{grant?:PlaybackGrant;jobId:string;busy:boolean;act:(command:StudioAiCommand)=>void}){
- const media=useRef<HTMLMediaElement|null>(null),resume=useRef<{time:number;playing:boolean}>(),last=useRef<string>();
+ const media=useRef<HTMLMediaElement|null>(null),resume=useRef<{time:number;playing:boolean}|undefined>(undefined),last=useRef<string|undefined>(undefined);
  const active=grant?.jobId===jobId?grant:undefined;
  function renew(){if(busy||!active||last.current===active.url)return;last.current=active.url;const el=media.current;resume.current={time:el?.currentTime??0,playing:!!el&&!el.paused};act({type:"preview",jobId});}
  function loaded(){const el=media.current,r=resume.current;if(!el||!r)return;resume.current=undefined;if(Number.isFinite(el.duration))el.currentTime=Math.min(r.time,el.duration);if(r.playing)void el.play().catch(()=>undefined);}
