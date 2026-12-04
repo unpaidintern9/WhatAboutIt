@@ -43,7 +43,7 @@ export function planReelShots(request:ReelRequest,a:number[]=[],b:number[]=[]):R
 export function reelCaptions(cues:TimelineCaptionCue[],start:number,end:number):ReelCaption[]{
  const out:ReelCaption[]=[];
  for(const c of cues){if(c.endMs<=start||c.startMs>=end)continue;
-  if(!Number.isSafeInteger(c.startMs)||!Number.isSafeInteger(c.endMs)||c.endMs<=c.startMs||typeof c.text!=="string"||!c.text.trim()||c.text.length>160||/[{}\\\x00-\x09\x0b-\x1f]/.test(c.text))throw Error("Caption contains unsupported text or timing. Review its exact text first.");
+  if(!Number.isSafeInteger(c.startMs)||!Number.isSafeInteger(c.endMs)||c.endMs<=c.startMs||typeof c.text!=="string"||!c.text.trim()||c.text.length>160||/[{}\\]/.test(c.text)||Array.from(c.text).some(ch=>ch.charCodeAt(0)<32&&ch!=="\n"))throw Error("Caption contains unsupported text or timing. Review its exact text first.");
   const a=Math.max(0,Math.round((Math.max(start,c.startMs)-start)/10)*10),b=Math.min(end-start,Math.round((Math.min(end,c.endMs)-start)/10)*10);
   if(b<=a)throw Error("Caption collapsed at the reel boundary; review timing.");
   if(out.some(x=>x.startMs===a&&x.endMs===b&&x.text===c.text))continue;
@@ -59,7 +59,7 @@ export function reelAss(cues:ReelCaption[]){
  return ["[Script Info]","ScriptType: v4.00+","PlayResX: 1080","PlayResY: 1920","WrapStyle: 0","ScaledBorderAndShadow: yes","","[V4+ Styles]","Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding","Style: Brand,Arial,64,&H00F7F5FF,&H00C49EFF,&H00180B19,&H70180B19,-1,0,0,0,100,100,0,0,1,5,2,2,90,90,240,1","","[Events]","Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",...cues.map(c=>"Dialogue: 0,"+time(c.startMs)+","+time(c.endMs)+",Brand,,0,0,0,,"+c.text.replace(/\n/g,"\\N"))].join("\n")+"\n";
 }
 /** Two levels of escaping: AVOption value and filtergraph token. No shell interpolation. */
-export function escapeReelFilterPath(file:string){const normalized=file.replace(/\\/g,"/");const opt=normalized.replace(/[:'\\]/g,c=>"\\"+c);return opt.replace(/[\\'\[\],;]/g,c=>"\\"+c);}
+export function escapeReelFilterPath(file:string){const normalized=file.replace(/\\/g,"/");const opt=normalized.replace(/[:'\\]/g,c=>"\\"+c);return Array.from(opt).map(c=>"\\'[],;".includes(c)?"\\"+c:c).join("");}
 const seconds=(ms:number)=>(ms/1000).toFixed(3);
 export function reelRenderArgs(plan:ReelPlan,files:Record<string,string>,captionFile:string|undefined,output:string):string[]{
  const ids=[plan.cameraA,plan.cameraB,...(plan.wideCamera?[plan.wideCamera]:[]),plan.micA,plan.micB],duration=plan.endMs-plan.startMs,inputs:string[]=[];
