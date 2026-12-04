@@ -31,7 +31,7 @@
 .visible-input-routing .physical-input-assignment { font-size: 11px; }
 @media (max-width: 800px) { .interface-quick-heading, .interface-quick-controls { flex-direction: column; align-items: stretch; } .interface-route-map, .visible-input-routing { grid-template-columns: minmax(0,1fr); } }
 
-body[data-studio-theme="what-about-it"] {
+body[data-studio-theme="legacy-studio"] {
   --color-primary: #a83732;
   --color-secondary: #25282c;
   --color-accent: #a83732;

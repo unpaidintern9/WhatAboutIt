@@ -7,6 +7,7 @@ describe("theme engine", () => {
       "cabin-sessions",
       "clean-slate",
       "creator-mode",
+      "legacy-studio",
       "midnight-studio",
       "nashville-neon",
       "what-about-it"
@@ -19,7 +20,7 @@ describe("theme engine", () => {
 
   it("applies theme tokens as CSS custom properties", () => {
     applyTheme(findTheme("what-about-it"));
-    expect(document.documentElement.style.getPropertyValue("--color-primary")).toBe("#8F1D1B");
+    expect(document.documentElement.style.getPropertyValue("--color-primary")).toBe("#FF328E");
     expect(document.documentElement.style.getPropertyValue("--space-controlHeight")).toBe("58px");
   });
 });

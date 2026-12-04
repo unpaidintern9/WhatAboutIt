@@ -39,6 +39,7 @@ import { applyTheme, builtInThemes, findTheme } from "./theme/themes";
 import "./styles.css";
 import "./workflow.css";
 import "./studio-clean.css";
+import "./studio-brand.css";
 
 type View = "tools" | "home" | "new-episode" | "device-setup" | "recording" | "timeline-review" | "auto-edit-review" | "export" | "hardware-test" | "settings" | "learn" | "practice" | "theme-editor";
 type TimelineSaveState = "saved" | "saving" | "failed";

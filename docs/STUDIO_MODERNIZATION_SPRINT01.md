@@ -1,0 +1,7 @@
+# Studio modernization — Sprint 01 source checkpoint
+
+Studio baseline: `c9423e744ca668e86e631d00f7afd38eaa160a05`. Website source: `0848b9862672dfba1f456155856f637a953e6ea3`. Existing navigation baseline: Episodes, Studio Setup, Record, Review, Export, Learn, Settings, More; New Episode action and collapse control. Preserve the existing 13 view IDs, recording, device setup, local transcription, Auto Edit, timeline, review, export, library, collaboration, editor leases, shortcuts, settings, themes and pop-out tools. Existing source CSS geometry is retained. New theme values are based on website index.html and AI brand/tokens/theme.css. The locally bundled horizontal PNG is extracted verbatim from the website's embedded logo, not generated. The previous default visual treatment is preserved as Legacy Studio. No original media, collaboration manifests, capture/export engine or deployment configuration changed.
+
+## Verification boundary
+
+Source inspection is not desktop visual acceptance. Before merge, run app npm ci, npm run verify, npm run build, npm run verify:media-runtime, then capture every view and pop-out at 980x720 and 1280x860 and exercise offline recording, playback, export, backup and restore on Windows. Validate contrast, waveform/track identity, focus and overflow. Network DNS is unavailable in the chat container; no local checkout or Electron screenshot is claimed. No production release or main merge authorized by this checkpoint.
