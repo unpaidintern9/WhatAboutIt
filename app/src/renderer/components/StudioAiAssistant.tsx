@@ -50,7 +50,8 @@ export function StudioAiAssistant({ invoke, episode, draft, onCut }: Props) {
     return ()=>clearInterval(timer);
   },[invoke,monitoring,state?.signedIn,state?.pending,runActive]);
   async function act(command: StudioAiCommand) {
-    if (!invoke || running.current) return;
+    if (!invoke) return;
+    if (running.current) { setError("Checking the current AI request. Try again in a moment."); return; }
     running.current=true;setBusy(true);setError("");
     try { const v=await invoke(command); if(mounted.current){setState(v); if(command.type==="send" && (v.pending||v.messages.some(x=>x.role==="user"&&x.text===command.message.trim())))setMessage(""); if(v.pending)setMonitoring(["Waiting for the assistant…","Preparing your response…"].includes(v.notice));else if(v.execution&&!terminalExecution(v.execution.status))setMonitoring(true);} }
     catch { if(mounted.current)setError("AI is unavailable. Check the connection and try again."); }
@@ -79,7 +80,7 @@ export function StudioAiAssistant({ invoke, episode, draft, onCut }: Props) {
         <div className="studio-ai-thread" aria-label="Conversation" aria-live="polite">
           {!state.messages.length&&<p className="studio-ai-empty">What are we creating today?</p>}
           {state.messages.map((row,i)=><article key={i} className={"studio-ai-message "+row.role}><strong>{row.role==="user"?"You":"Studio"}</strong><p>{row.text}</p></article>)}
-          <StudioAiProductionPanel state={{...state,analysis:state.analysis?.id===selectedEpisode?.id?state.analysis:undefined}} busy={busy||state.pending} act={command=>void act(command)} ask={setMessage}/>
+          <StudioAiProductionPanel state={{...state,analysis:state.analysis?.id===selectedEpisode?.id?state.analysis:undefined}} busy={busy||state.pending} act={command=>void act(command)} ask={text=>{setUseEpisode(true);setMessage(text);}}/>
           <div ref={latest}/>
         </div>
         {(state.pending||runActive)&&<div className="studio-ai-tools"><button type="button" onClick={()=>setMonitoring(false)} disabled={!monitoring}>Stop monitoring</button><button type="button" disabled={busy||monitoring} onClick={()=>{setMonitoring(true);void act(state.pending?{type:"poll"}:{type:"execution"});}}>Check pending request</button><small>Stopping monitoring does not cancel a submitted gateway request.</small></div>}

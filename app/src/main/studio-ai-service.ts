@@ -49,7 +49,7 @@ class DesktopAi {
       response = await this.transport.fetch(AI_GATEWAY + path, { method: body ? "POST" : "GET", headers, body: body ? JSON.stringify(body) : undefined, credentials: "include", redirect: "error", cache: "no-store", signal: AbortSignal.any([AbortSignal.timeout(15000),this.lifetime.signal]) });
     } catch { throw new Error("AI connection unavailable. Existing Studio tools still work offline."); }
     if (this.disposed) throw new Error("Studio window closed.");
-    if (response.status === 401) { this.token = ""; this.expires = 0; this.signedIn = false; this.available = false; throw new Error("AI sign-in expired or access was denied. Sign in again."); }
+    if (response.status === 401) { this.token = ""; this.expires = 0; this.signedIn = false; this.available = false; this.resetConversation(); this.clearAccount(); this.recent = []; throw new Error("AI sign-in expired or access was denied. Sign in again."); }
     if (!response.ok) throw new Error("AI gateway returned HTTP " + response.status + ". Check status before retrying.");
     if (Number(response.headers.get("content-length") ?? 0) > 2000000) throw new Error("AI response exceeded its size limit.");
     const raw = await response.text();
@@ -133,7 +133,7 @@ class DesktopAi {
           if (command.episodeId !== undefined) {
             const m = await this.manifest(command.episodeId);
             pin = {id:command.episodeId,revision: String(m.published_revision)};
-            if(this.planSource && this.planSource.id!==pin.id && this.previous) throw new Error("Start a new conversation before switching to another episode.");
+            if(this.planSource && this.previous && (this.planSource.id!==pin.id || this.planSource.revision!==pin.revision)) throw new Error("Start a new conversation after switching episodes or recording revisions.");
           } else if(this.planSource && this.previous) {
             const m=await this.manifest(this.planSource.id);
             if(m.published_revision!==this.planSource.revision) throw new Error("Episode revision changed. Start a new conversation.");
@@ -276,7 +276,8 @@ class DesktopAi {
       this.previous = ref(turn.id ?? pending.turn);
       this.messages.push({role:"assistant",text:str(turn.message)||"Response received."});
       this.planSource=pending.source;
-      this.plan=parsePlan(turn,this.available,this.limit);
+      const proposed=parsePlan(turn,this.available,this.limit);
+      this.plan=proposed?{...proposed,canApprove:!!pending.source&&proposed.canApprove}:undefined;
       this.notice = this.plan ? "Proposal ready. No media operation has been executed." : "Response complete.";
       this.pending = undefined;
     } else if (["failed","cancelled","partial"].includes(str(turn.status))) {
