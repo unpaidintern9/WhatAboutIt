@@ -113,7 +113,7 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
   }
   function stageLocalPrompt(text:string){
     if(locked||!state?.signedIn)return;
-    void(async()=>{if(state.conversationId){if(!window.confirm("Start a separate chat for the selected local text?"))return;const v=await act({type:"new"});if(!v||v.error)return;}setCloudEpisode(undefined);setUseEpisode(false);setMessage(text);setLocalMode(false);setPanel(undefined);composer.current?.focus();})();
+    void(async()=>{if(state.conversationId){if(!window.confirm("Start a separate chat for the selected local text?"))return;const v=await act({type:"new"});if(!v||v.error)return;}setCloudEpisode(undefined);setUseEpisode(false);setUploadId(undefined);setResultId(undefined);setDirection({});setIndexable(false);setMessage(text);setLocalMode(false);setPanel(undefined);composer.current?.focus();})();
   }
   function ask(text:string){setUploadId(undefined);setResultId(undefined);setMessage(text);if(selectedEpisode)setUseEpisode(true);setPanel(undefined);setLocalMode(false);composer.current?.focus();}
   function selectResult(id:string){if(locked)return;setUploadId(undefined);if(message.trim()&&!window.confirm("Replace the unsent message?"))return;setResultId(id);setUseEpisode(false);setMessage("Make another version of this edit: ");setPanel(undefined);setLocalMode(false);composer.current?.focus();}
@@ -172,7 +172,7 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
       {state.preferences?.map((p,i)=><p key={i}><strong>{p.category}</strong> · {p.summary}</p>)}
       </>:<p className="studio-ai-subtle">Sign in to manage cloud memory and saved conversations. Local editing does not require AI access.</p>}
     </section>}
-    {localMode&&localTools?<StudioAiLocalChat key={localTools.episode?.id??"none"} tools={localTools} invoke={act} directInvoke={invoke} signedIn={!!state?.signedIn} onCloudChat={()=>{setLocalMode(false);setPanel(undefined);}}/>:!invoke||!state?.signedIn?<div className="studio-ai-signin">
+    {localMode&&localTools?<StudioAiLocalChat key={localTools.episode?.id??"none"} tools={localTools} invoke={act} directInvoke={invoke} signedIn={!!state?.signedIn} onAskShared={state?.signedIn&&!locked?stageLocalPrompt:undefined} onCloudChat={()=>{setLocalMode(false);setPanel(undefined);}}/>:!invoke||!state?.signedIn?<div className="studio-ai-signin">
       <h3>What are we creating today?</h3>
       <p>Use local recordings without an AI connection, or connect to your private assistant.</p>
       {invoke&&<form className="studio-ai-inline" onSubmit={e=>{e.preventDefault();const value=code;setCode("");dispatch({type:"login",code:value});}}><input type="password" aria-label="Private access code" autoComplete="off" value={code} maxLength={256} onChange={e=>setCode(e.target.value)} required placeholder="Private access code"/><button className="studio-ai-primary" disabled={busy||!code.trim()}>Connect</button></form>}

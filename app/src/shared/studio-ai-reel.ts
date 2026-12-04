@@ -4,6 +4,7 @@ export const REEL_MAX_MS=120000;
 const id=(v:unknown):v is string=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,180}$/.test(v);
 export function validateReelRequest(value:ReelRequest,durationMs:number){
  if(!value||typeof value!=="object"||!id(value.episodeId)||typeof value.expectedIdentity!=="string"||value.expectedIdentity.length>16*1024*1024||value.syncConfirmed!==true||typeof value.captions!=="boolean"||!["auto","speaker-a","speaker-b","stack","wide"].includes(value.mode)||![value.startMs,value.endMs].every(v=>Number.isSafeInteger(v)&&v>=0&&v%100===0)||value.endMs>durationMs||value.endMs-value.startMs<2000||value.endMs-value.startMs>REEL_MAX_MS)throw Error("Choose a confirmed synchronized 2–120s source interval on 100ms boundaries.");
+ if(value.captionSize!==undefined&&!["standard","compact"].includes(value.captionSize))throw Error("Unsupported caption size.");
  if(value.priorReelId!==undefined&&!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(value.priorReelId))throw Error("Invalid prior reel reference.");
  const ids=[value.cameraA,value.cameraB,value.micA,value.micB,...(value.wideCamera?[value.wideCamera]:[])];
  if(ids.some(x=>!id(x))||new Set(ids).size!==ids.length||value.mode==="wide"&&!value.wideCamera)throw Error("Select distinct confirmed cameras and microphones; wide requires its own camera.");
@@ -104,7 +105,7 @@ export function reelContextCandidates(cues:TimelineCaptionCue[],durationMs:numbe
 }
 export function reviseReelSelection(request:string,source:NonNullable<import("./studio-ai-reel-types").ReelReceipt["revisionSource"]>){
  const q=request.trim().toLowerCase().replace(/[.!?]+$/,"");
- let endMs=source.endMs,mode=source.mode,captions=source.captions;
+ let endMs=source.endMs,mode=source.mode,captions=source.captions,captionSize=source.captionSize;
  const duration=/^(?:make (?:it|this)(?: exactly)?|shorten (?:it|this) to) (\d{1,3})(?:\s*[-–]?\s*)(?:seconds?|secs?|s)$/.exec(q);
  if(duration){const n=Number(duration[1])*1000;if(n<2000||n>source.endMs-source.startMs)throw Error("Select a shorter duration of at least two seconds within this reel.");endMs=source.startMs+n;}
  else if(/^(?:make (?:it|this) shorter|shorten (?:it|this))$/.test(q)){endMs=source.startMs+Math.max(2000,Math.floor((source.endMs-source.startMs)*.8/100)*100);if(endMs>=source.endMs)throw Error("This reel is already at the minimum duration.");}
@@ -112,8 +113,10 @@ export function reviseReelSelection(request:string,source:NonNullable<import("./
  else if(/^(?:show (?:the )?wide camera|use (?:the )?wide camera)$/.test(q)){if(!source.wideCamera)throw Error("This reel has no confirmed independent wide camera.");mode="wide";}
  else if(/^(?:remove|hide|turn off) (?:the )?captions$/.test(q))captions=false;
  else if(/^(?:add|show|turn on) (?:the )?captions$/.test(q))captions=true;
+ else if(/^(?:make (?:the )?captions smaller|smaller captions)$/.test(q))captionSize="compact";
+ else if(/^(?:make (?:the )?captions larger|larger captions)$/.test(q))captionSize="standard";
  else if(!/^(?:make (?:me )?another version|create another version)$/.test(q))throw Error("Try ‘make it 10 seconds’, ‘show both of us’, ‘use the wide camera’, ‘remove captions’ or ‘make another version’.");
- return {...source,endMs,mode,captions};
+ return {...source,endMs,mode,captions,...(captionSize?{captionSize}:{})};
 }
 function checkedTreatment(s:ReelSource){
  if(s.gain!==undefined&&(s.kind!=="audio"||!Number.isFinite(s.gain)||s.gain<.5||s.gain>2))throw Error("Saved microphone gain is outside the supported reel range (0.5–2).");
@@ -135,8 +138,8 @@ export function reelCaptions(cues:TimelineCaptionCue[],start:number,end:number):
  return out;
 }
 const time=(ms:number)=>{const cs=Math.round(ms/10);return Math.floor(cs/360000)+":"+String(Math.floor(cs/6000)%60).padStart(2,"0")+":"+String(Math.floor(cs/100)%60).padStart(2,"0")+"."+String(cs%100).padStart(2,"0");};
-export function reelAss(cues:ReelCaption[]){
- return ["[Script Info]","ScriptType: v4.00+","PlayResX: 1080","PlayResY: 1920","WrapStyle: 0","ScaledBorderAndShadow: yes","","[V4+ Styles]","Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding","Style: Brand,Arial,64,&H00F7F5FF,&H00C49EFF,&H00180B19,&H70180B19,-1,0,0,0,100,100,0,0,1,5,2,2,90,90,240,1","","[Events]","Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",...cues.map(c=>"Dialogue: 0,"+time(c.startMs)+","+time(c.endMs)+",Brand,,0,0,0,,"+c.text.replace(/\n/g,"\\N"))].join("\n")+"\n";
+export function reelAss(cues:ReelCaption[],size:"standard"|"compact"="standard"){
+ return ["[Script Info]","ScriptType: v4.00+","PlayResX: 1080","PlayResY: 1920","WrapStyle: 0","ScaledBorderAndShadow: yes","","[V4+ Styles]","Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding","Style: Brand,Arial,"+(size==="compact"?52:64)+",&H00F7F5FF,&H00C49EFF,&H00180B19,&H70180B19,-1,0,0,0,100,100,0,0,1,5,2,2,90,90,240,1","","[Events]","Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",...cues.map(c=>"Dialogue: 0,"+time(c.startMs)+","+time(c.endMs)+",Brand,,0,0,0,,"+c.text.replace(/\n/g,"\\N"))].join("\n")+"\n";
 }
 /** Two levels of escaping: AVOption value and filtergraph token. No shell interpolation. */
 export function escapeReelFilterPath(file:string){const normalized=file.replace(/\\/g,"/");const opt=normalized.replace(/[:'\\]/g,c=>"\\"+c);return Array.from(opt).map(c=>"\\'[],;".includes(c)?"\\"+c:c).join("");}

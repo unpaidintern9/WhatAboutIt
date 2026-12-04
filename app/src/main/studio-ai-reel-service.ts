@@ -8,6 +8,7 @@ import type {ReviewMediaInventory} from "../shared/review-media";
 import type {ReelRequest,ReelSource,ReelPlan,ReelReceipt} from "../shared/studio-ai-reel-types";
 import {validateReelRequest,validateReelCoverage,rmsWindows,planReelShots,reelCaptions,reelAss,reelRenderArgs,reelRangeAvailable} from "../shared/studio-ai-reel";
 import {stableJson} from "../shared/studio-ai-v26";
+import {parseReelAudio,compareReelAudio} from "../shared/studio-ai-output-audio";
 import {getTimelineKeepRanges} from "../shared/timeline";
 import {captionEditorialReview} from "../shared/vendor/studio-sprint27/production-captions.mjs";
 import {episodeRoot,readSaved,hashAsset,safeFile,child,idle} from "./studio-ai-local-v26";
@@ -30,8 +31,8 @@ export async function verifyReelOutput(file:string,duration:number,tools:MediaTo
  if(v.length!==1||a.length!==1||v[0].width!==1080||v[0].height!==1920||v[0].codec_name!=="h264"||a[0].codec_name!=="aac"||v[0].avg_frame_rate!=="30/1"||Number(v[0].nb_frames)!==duration*30/1000)throw Error("Portrait output geometry, frame count or codec verification failed.");
  const durations=[probe.format?.duration,v[0].duration,a[0].duration].map(x=>Number(x)*1000);
  if(durations.some(x=>!Number.isFinite(x)||Math.abs(x-duration)>70)||[v[0].start_time,a[0].start_time].some(x=>!Number.isFinite(Number(x))||Math.abs(Number(x)*1000)>40))throw Error("Output audio/video clock or duration verification failed.");
- await runFfmpeg(["-v","error","-i",file,"-map","0:v:0","-map","0:a:0","-f","null","-"],tools,signal);
- return hashReelFile(file,signal);
+ const decoded=await runFfmpeg(["-v","info","-i",file,"-map","0:v:0","-map","0:a:0","-af","volumedetect","-f","null","-"],tools,signal);
+ return {...await hashReelFile(file,signal),audioAssessment:parseReelAudio(decoded.stderr)};
 }
 export class StudioReelSession{
  private pending?:Pending;
@@ -100,7 +101,7 @@ export class StudioReelSession{
     if(request.captions&&!captions.length)throw Error("No saved captions cover this source interval. Transcribe or review captions first, or explicitly turn captions off.");
     const {episodeId,startMs,endMs,cameraA,cameraB,micA,micB,wideCamera,mode}=request;
     const captionReview=captionEditorialReview([],captions.map(c=>({start_ticks:c.startMs*90,end_ticks:c.endMs*90,text:c.text})));
-    const body:Omit<ReelPlan,"planHash"|"expiresAt">={id:randomUUID(),episodeId,draftVersion:bound.draft.version,sourceRevision:bound.revision,...(request.priorReelId?{priorReelId:request.priorReelId}:{}),startMs,endMs,cameraA,cameraB,micA,micB,wideCamera,mode,sourceChecks:bound.sources,shots,captions,captionReview,captionTiming:"centisecond-nearest",audio:"continuous-two-microphone-mix",width:1080,height:1920,fps:30,qualityStatus:"EDITORIAL_REVIEW_REQUIRED"};
+    const body:Omit<ReelPlan,"planHash"|"expiresAt">={id:randomUUID(),episodeId,draftVersion:bound.draft.version,sourceRevision:bound.revision,...(request.priorReelId?{priorReelId:request.priorReelId}:{}),startMs,endMs,cameraA,cameraB,micA,micB,wideCamera,mode,sourceChecks:bound.sources,shots,captions,captionSize:request.captionSize??"standard",captionReview,captionTiming:"centisecond-nearest",audio:"continuous-two-microphone-mix",width:1080,height:1920,fps:30,qualityStatus:"EDITORIAL_REVIEW_REQUIRED"};
     idle(signal);await readSaved(bound.root,episodeId,request.expectedIdentity);
     this.pending={plan:{...body,planHash:hash(body),expiresAt:Date.now()+15*60*1000},request:{...request},owner};
    }finally{await fs.rm(tmp,{recursive:true,force:true});}
@@ -124,7 +125,7 @@ export class StudioReelSession{
    let published=false;
    try{
     const captionFile=plan.captions.length?path.join(folder,"captions.ass"):undefined,temporary=path.join(folder,".rendering.mp4"),final=path.join(folder,"reel.mp4");
-    if(captionFile)await fs.writeFile(captionFile,reelAss(plan.captions),{encoding:"utf8",flag:"wx"});
+    if(captionFile)await fs.writeFile(captionFile,reelAss(plan.captions,plan.captionSize),{encoding:"utf8",flag:"wx"});
     await runFfmpegWithProgress(reelRenderArgs(plan,bound.files,captionFile,temporary),{durationMs:plan.endMs-plan.startMs,signal,onProgress:p=>{this.status={phase:"rendering",progress:Math.min(99,p)};}},tools);
     this.status={phase:"validating",progress:99};
     const verification=await verifyReelOutput(temporary,plan.endMs-plan.startMs,tools,signal);
@@ -132,7 +133,8 @@ export class StudioReelSession{
     const finalBound=await this.bind(request,signal);if(finalBound.revision!==plan.sourceRevision||finalBound.root!==bound.root)throw Error("Source changed during rendering; output held.");
     idle(signal);await safeFile(bound.root,temporary);await fs.rename(temporary,final);await safeFile(bound.root,final);
     const readback=await hashReelFile(final,signal);if(verification.sha256!==readback.sha256||verification.bytes!==readback.bytes)throw Error("Final reel readback mismatch.");
-    const receipt:ReelReceipt={id:plan.id,episodeId:plan.episodeId,planHash,sha256:readback.sha256,bytes:readback.bytes,width:1080,height:1920,fps:30,durationMs:plan.endMs-plan.startMs,playbackUrl:mediaFilePlaybackUrl(final),qualityStatus:"EDITORIAL_REVIEW_REQUIRED",technicalStatus:"TECHNICALLY_VERIFIED",ownerApproved:false,audio:plan.audio,shotCount:plan.shots.length,captionCount:plan.captions.length,revisionSource:{draftVersion:plan.draftVersion,sourceRevision:plan.sourceRevision,startMs:plan.startMs,endMs:plan.endMs,cameraA:plan.cameraA,cameraB:plan.cameraB,micA:plan.micA,micB:plan.micB,wideCamera:plan.wideCamera,mode:plan.mode,captions:request.captions},...(plan.priorReelId?{priorReelId:plan.priorReelId}:{})};
+    const audioAssessment=compareReelAudio(verification.audioAssessment,request.priorReelId?this.outputs.get(request.priorReelId)?.receipt.audioAssessment:undefined);
+    const receipt:ReelReceipt={id:plan.id,audioAssessment,episodeId:plan.episodeId,planHash,sha256:readback.sha256,bytes:readback.bytes,width:1080,height:1920,fps:30,durationMs:plan.endMs-plan.startMs,playbackUrl:mediaFilePlaybackUrl(final),qualityStatus:"EDITORIAL_REVIEW_REQUIRED",technicalStatus:"TECHNICALLY_VERIFIED",ownerApproved:false,audio:plan.audio,shotCount:plan.shots.length,captionCount:plan.captions.length,revisionSource:{draftVersion:plan.draftVersion,sourceRevision:plan.sourceRevision,startMs:plan.startMs,endMs:plan.endMs,cameraA:plan.cameraA,cameraB:plan.cameraB,micA:plan.micA,micB:plan.micB,wideCamera:plan.wideCamera,mode:plan.mode,captions:request.captions,captionSize:plan.captionSize},...(plan.priorReelId?{priorReelId:plan.priorReelId}:{})};
     await fs.writeFile(path.join(folder,"reel-receipt.json"),JSON.stringify({plan,receipt:{...receipt,playbackUrl:undefined}},null,2),{encoding:"utf8",flag:"wx"});
     await readSaved(bound.root,plan.episodeId,request.expectedIdentity);idle(signal);
     if(this.pending!==pending||this.inventory()?.episodeId!==plan.episodeId)throw Error("Reel approval or Review episode changed before publication.");
