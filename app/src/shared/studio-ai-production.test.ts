@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { approvalLimit, coveredTicks, parseEpisodeAnalysis, parseEpisodeList, parseExecution, parseJob, parsePlan, validPlaybackTicket } from "./studio-ai-production";
 const id="a".repeat(32), hash="b".repeat(64), job="12345678-1234-1234-1234-123456789abc";
 describe("AI production boundary",()=>{
-  it("fails closed without account or policy",()=>{expect(approvalLimit({},{})).toBe(0);expect(approvalLimit({max_approval_usd:.5},{engineering_available:true})).toBe(.25);});
+  it("fails closed without account or policy",()=>{expect(approvalLimit({},{})).toBe(0);expect(approvalLimit({max_approval_usd:.5},{engineering_available:true})).toBe(0);});
   it("uses the smaller remaining approval budget",()=>{expect(approvalLimit({max_approval_usd:.25},{owner_trial:{state:"approved",expires_at:"2035-01-01",limits:{aggregate_usd:.5,per_job_usd:.2},spent_estimate_usd:.4,reserved_estimate_usd:.05}},0)).toBeCloseTo(.05);});
+  it("permits current grant above obsolete quarter-dollar cap",()=>{expect(approvalLimit({}, {owner_trial:{state:"approved",expires_at:"2035-01-01",limits:{aggregate_usd:20,per_job_usd:5},spent_estimate_usd:8,reserved_estimate_usd:1}},0)).toBe(5);});
   it("rejects missing inputs, invalid hash and excessive cost",()=>{const t={plan_hash:hash,plan:{actions:[{purpose:"Review"}],estimated_usd:.1}};expect(parsePlan(t,true,.2)?.canApprove).toBe(true);expect(parsePlan(t,true,.05)?.canApprove).toBe(false);expect(parsePlan({...t,plan_hash:"bad"},true,.2)?.canApprove).toBe(false);expect(parsePlan({...t,plan:{...t.plan,missing_inputs:["audio"]}},true,.2)?.canApprove).toBe(false);});
   it("unions coverage without counting overlaps twice",()=>{expect(coveredTicks([{start_ticks:0,end_ticks:10},{start_ticks:5,end_ticks:20},{start_ticks:25,end_ticks:100}],30)).toBe(25);});
   it("filters invalid cloud episode ids",()=>{expect(parseEpisodeList({episodes:[{studio_episode_id:"../bad"},{studio_episode_id:"episode-1",title:"One"}]})).toEqual([{id:"episode-1",title:"One"}]);});

@@ -17,18 +17,18 @@ export type AiEpisodeAnalysis = {
   tracks: { id: string; label: string; kind: string; present: boolean; revision: string; sha256: string; bytes: number }[];
   highlights: AiHighlight[]; previousJobs: string[];
   cameraEvidence: boolean;
+  completeTranscript: boolean;
+  globalAnalysis: boolean;
+  shortfallReason?: string;
 };
 export type AiPlan = { hash: string; steps: string[]; estimatedUsd?: number; missing: string[]; canApprove: boolean };
 export type AiExecution = { id: string; status: string; completed: number; total: number; clips: { id: string; status: string }[]; jobs: string[]; message: string };
 export type AiJob = { id: string; operation: string; status: string; text: string; intervals: { startTicks: number; endTicks: number; text: string; speaker: string }[]; mediaVerified: boolean; mediaKind?: "audio" | "video" };
 export type AiPreference = { category: string; summary: string };
-export function approvalLimit(account: unknown, policy: unknown, now = Date.now()) {
-  const a = record(account), p = record(policy), g = record(p.owner_trial), limits = record(g.limits);
-  if (!money(a.max_approval_usd)) return 0;
-  const cap = Math.min(.25, a.max_approval_usd);
-  if (p.engineering_available === true) return cap;
-  if (g.state !== "approved" || !(Date.parse(string(g.expires_at)) > now) || !money(limits.aggregate_usd) || !money(limits.per_job_usd) || !money(g.spent_estimate_usd) || !money(g.reserved_estimate_usd)) return 0;
-  return Math.max(0, Math.min(cap, limits.per_job_usd, limits.aggregate_usd - g.spent_estimate_usd - g.reserved_estimate_usd));
+export function approvalLimit(_account: unknown, policy: unknown, now = Date.now()) {
+  const g=record(record(policy).owner_trial), limits=record(g.limits);
+  if (g.state!=="approved" || !(Date.parse(string(g.expires_at))>now) || !money(limits.aggregate_usd) || !money(limits.per_job_usd) || !money(g.spent_estimate_usd) || !money(g.reserved_estimate_usd)) return 0;
+  return Math.max(0,Math.min(limits.per_job_usd,limits.aggregate_usd-g.spent_estimate_usd-g.reserved_estimate_usd));
 }
 export function parsePlan(turn: unknown, available: boolean, limit: number): AiPlan | undefined {
   const t = record(turn), p = record(t.plan), actions = rows(p.actions);
@@ -56,7 +56,7 @@ export function parseEpisodeAnalysis(id: string, manifest: unknown, analysis: un
   const originals=rows(a.originals).filter(x=>x.integrity==="sha256_readback_verified"&&hexId(x.id)&&typeof x.revision==="string");
   const candidates=rows(h.published_revision===revision&&h.studio_episode_id===id?h.candidates:a.highlight_candidates);
   const picks=candidates.flatMap(x=>ticks(x.source_start_ticks)&&ticks(x.source_end_ticks)&&x.source_end_ticks>x.source_start_ticks&&x.source_end_ticks<=duration&&typeof x.exact_excerpt==="string"&&x.exact_excerpt.trim()?[{title:string(x.title)||"Highlight",excerpt:x.exact_excerpt.slice(0,4000),startTicks:x.source_start_ticks,endTicks:x.source_end_ticks,reason:string(x.editorial_rationale),concerns:Array.isArray(x.quality_concerns)?x.quality_concerns.filter((v):v is string=>typeof v==="string"):[]}]:[]).slice(0,32);
-  return {id,title:string(m.title)||"Studio episode",revision,durationTicks:duration,transcriptTicks:coveredTicks(a.transcript_coverage,duration),editorialTicks:coveredTicks(a.editorial_coverage,duration),verifiedOriginals:originals.length,tracks:tracks.slice(0,100),highlights:picks,previousJobs:rows(a.generated_clips).map(x=>x.job_id).filter(jobId).slice(0,50),cameraEvidence:!!a.camera_microphone_mapping};
+  return {id,title:string(m.title)||"Studio episode",revision,durationTicks:duration,transcriptTicks:coveredTicks(a.transcript_coverage,duration),editorialTicks:coveredTicks(a.editorial_coverage,duration),verifiedOriginals:originals.length,tracks:tracks.slice(0,100),highlights:picks,previousJobs:rows(a.generated_clips).map(x=>x.job_id).filter(jobId).slice(0,50),cameraEvidence:!!a.camera_microphone_mapping,completeTranscript:a.complete_transcript===true&&coveredTicks(a.transcript_coverage,duration)===duration,globalAnalysis:record(a.global_analysis??(h.published_revision===revision&&h.studio_episode_id===id?h.global_analysis:undefined)).complete===true,shortfallReason:string(a.shortfall_reason)||undefined};
 }
 export function parseExecution(id:string,value:unknown):AiExecution {
   const v=record(value), p=record(v.progress);

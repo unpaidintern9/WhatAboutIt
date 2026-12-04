@@ -1,5 +1,6 @@
 /** Narrow desktop adapter for the existing WhatAboutIt AI gateway. Exact-plan approval only. */
 import type { AiEpisode, AiEpisodeAnalysis, AiPlan, AiExecution, AiJob, AiPreference } from "./studio-ai-production";
+import type { AiChatSummary, AiHistoryTurn, AiMemorySettings, AiResultReference } from "./studio-ai-history";
 export type StudioAiMessage = { role: "user" | "assistant"; text: string };
 export type StudioAiSnapshot = {
   signedIn: boolean;
@@ -19,6 +20,17 @@ export type StudioAiSnapshot = {
   preferences?: AiPreference[];
   approvalPending?: boolean;
   executionRef?: string;
+  chats?: AiChatSummary[];
+  chatsCursor?: string;
+  history?: AiHistoryTurn[];
+  historyCursor?: string;
+  restoredEpisodeId?: string;
+  memory?: AiMemorySettings;
+  memorySources?: string[];
+  resultRefs?: AiResultReference[];
+  maxApprovalUsd?: number;
+  error?: string;
+  retryAfterMs?: number;
 };
 export type StudioAiCommand =
   | { type: "status" | "refresh" | "poll" | "new" | "logout" }
@@ -33,7 +45,13 @@ export type StudioAiCommand =
   | { type: "clip"; clipId: string; action: "cancel" | "retry" }
   | { type: "job"; jobId: string }
   | { type: "preview"; jobId: string }
-  | { type: "preferences" };
+  | { type: "preferences" }
+  | { type: "chats"; query: string; archived: boolean; cursor?: string }
+  | { type: "history-more" }
+  | { type: "history-change"; id: string; action: "rename" | "archive" | "restore"; revision: number; title?: string }
+  | { type: "memory" }
+  | { type: "memory-change"; enabled: boolean; revision: number; retentionDays?: number }
+  | { type: "prepared"; episodeId: string };
 export const AI_GATEWAY = "https://whataboutit-ai-gateway.whataboutit-collab.workers.dev";
 export const validAiReference = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{32}$/.test(value);
 export const validStudioEpisode = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{1,180}$/.test(value);
