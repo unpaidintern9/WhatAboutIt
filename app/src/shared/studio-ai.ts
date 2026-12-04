@@ -55,14 +55,7 @@ export type StudioAiCommand =
 export const AI_GATEWAY = "https://whataboutit-ai-gateway.whataboutit-collab.workers.dev";
 export const validAiReference = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{32}$/.test(value);
 export const validStudioEpisode = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{1,180}$/.test(value);
-export function aiContext(episodeId: string | undefined, inherited: boolean, history: StudioAiMessage[]) {
-  const pairs: StudioAiMessage[] = [];
-  for (let index = 0; index + 1 < history.length; index++) {
-    if (history[index].role === "user" && history[index + 1].role === "assistant") { pairs.push(history[index], history[index + 1]); index++; }
-  }
-  return {
-    project: episodeId ? { episode_id: null, studio_episode_id: episodeId, audio_upload_ids: [], job_ids: [] } : inherited ? {} : { episode_id: null, studio_episode_id: null, audio_upload_ids: [], job_ids: [] },
-    approved_preferences: {},
-    history: (pairs.length >= 6 ? pairs.slice(-6) : pairs.slice(0,-2)).map(row => ({ role: row.role, content: row.text.slice(0,2000) }))
-  };
+export function aiContext(episodeId: string | undefined, inherited: boolean, _history: StudioAiMessage[]) {
+  // Current gateway resolves durable history itself. Never resend old chat text or replace inherited context with an empty object.
+  return { ...(episodeId ? { project:{episode_id:null,studio_episode_id:episodeId,audio_upload_ids:[],job_ids:[]} } : inherited ? {} : {project:{episode_id:null,studio_episode_id:null,audio_upload_ids:[],job_ids:[]}}),approved_preferences:{} };
 }

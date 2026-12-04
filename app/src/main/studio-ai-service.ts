@@ -2,7 +2,8 @@ import { ipcMain, session, shell, type Session, type WebContents } from "electro
 import { randomUUID } from "node:crypto";
 import { AI_GATEWAY, aiContext, validAiReference, validStudioEpisode, type StudioAiCommand, type StudioAiMessage, type StudioAiSnapshot } from "../shared/studio-ai";
 import { mediaWorkStatus } from "./media-work-scheduler";
-import { approvalLimit, digest, hexId, jobId, money, parseEpisodeAnalysis, parseEpisodeList, parseExecution, parseJob, parsePlan, parsePreferences, studioId, terminalExecution, validPlaybackTicket, type AiEpisode, type AiEpisodeAnalysis, type AiExecution, type AiJob, type AiPreference } from "../shared/studio-ai-production";
+import { historyCursor, mergeHistory, parseChatList, parseHistoryPage, parseMemorySettings, validRetention, type AiChatSummary, type AiHistoryTurn, type AiMemorySettings, type AiResultReference } from "../shared/studio-ai-history";
+import { approvalLimit, digest, hexId, jobId, money, parseEpisodeAnalysis, parseEpisodeList, parseExecution, parseJob, parsePlan, parsePreferences, rows, studioId, ticks, terminalExecution, validPlaybackTicket, type AiEpisode, type AiEpisodeAnalysis, type AiExecution, type AiJob, type AiPreference } from "../shared/studio-ai-production";
 
 type Json = Record<string, unknown>;
 const obj = (value: unknown): Json => value && typeof value === "object" && !Array.isArray(value) ? value as Json : {};
@@ -33,11 +34,23 @@ class DesktopAi {
   private approval?: { hash: string; key: string; id?: string; cost: number; source?: { id: string; revision: string } };
   private planSource?: { id: string; revision: string };
   private notice = "Sign in to your private AI workspace.";
+  private error?: string;
+  private retryAfterMs?: number;
+  private chats?: AiChatSummary[];
+  private chatsCursor?: string;
+  private chatQuery = "";
+  private chatArchived = false;
+  private history: AiHistoryTurn[] = [];
+  private historyCursor?: string;
+  private restoredEpisodeId?: string;
+  private memory?: AiMemorySettings;
+  private memorySources: string[] = [];
+  private resultRefs: AiResultReference[] = [];
   busy = false;
   private disposed = false;
   private readonly lifetime = new AbortController();
   snapshot(): StudioAiSnapshot {
-    return { signedIn: this.signedIn, available: this.available, messages: [...this.messages], conversationId: this.conversation, recent: [...this.recent], pending: !!this.pending, notice: this.notice, plan: this.plan, accountScope: hexId(this.account.project_id) ? this.account.project_id : undefined, episodes: this.episodes, nextCursor: this.nextCursor, analysis: this.analysis, execution: this.execution, job: this.job, preferences: this.preferences, approvalPending: !!this.approval && !this.execution, executionRef: this.approval?.id };
+    return { signedIn: this.signedIn, available: this.available, messages: [...this.messages], conversationId: this.conversation, recent: [...this.recent], pending: !!this.pending, notice: this.notice, plan: this.plan, accountScope: hexId(this.account.project_id) ? this.account.project_id : undefined, episodes: this.episodes, nextCursor: this.nextCursor, analysis: this.analysis, execution: this.execution, job: this.job, preferences: this.preferences, approvalPending: !!this.approval && !this.execution, executionRef: this.approval?.id, chats:this.chats,chatsCursor:this.chatsCursor,history:this.history,historyCursor:this.historyCursor,restoredEpisodeId:this.restoredEpisodeId,memory:this.memory,memorySources:this.memorySources,resultRefs:this.resultRefs,maxApprovalUsd:this.limit,error:this.error,retryAfterMs:this.retryAfterMs };
   }
   private async call(path: string, body?: Json, auth = true): Promise<Json> {
     if (this.disposed) throw new Error("Studio window closed.");
@@ -50,7 +63,14 @@ class DesktopAi {
     } catch { throw new Error("AI connection unavailable. Existing Studio tools still work offline."); }
     if (this.disposed) throw new Error("Studio window closed.");
     if (response.status === 401) { this.token = ""; this.expires = 0; this.signedIn = false; this.available = false; this.resetConversation(); this.clearAccount(); this.recent = []; throw new Error("AI sign-in expired or access was denied. Sign in again."); }
-    if (!response.ok) throw new Error("AI gateway returned HTTP " + response.status + ". Check status before retrying.");
+    if (!response.ok) {
+      if(response.status===429||response.status===503){
+        const raw=response.headers.get("retry-after");
+        const delay=raw?(Number.isFinite(Number(raw))?Number(raw)*1000:Date.parse(raw)-Date.now()):10000;
+        this.retryAfterMs=Math.min(120000,Math.max(3000,Number.isFinite(delay)?delay:10000));
+      }
+      throw new Error("AI gateway returned HTTP " + response.status + ". Check status before retrying.");
+    }
     if (Number(response.headers.get("content-length") ?? 0) > 2000000) throw new Error("AI response exceeded its size limit.");
     const raw = await response.text();
     if (raw.length > 2000000) throw new Error("AI response exceeded its size limit.");
@@ -66,9 +86,42 @@ class DesktopAi {
     if (this.expires - Date.now() < 60000) this.setToken(await this.call("/auth/refresh", {}, false));
     return this.call(path, body);
   }
-  private resetConversation() { this.messages = []; this.conversation = undefined; this.previous = undefined; this.pending = undefined; this.plan = undefined; this.planSource = undefined; this.approval = undefined; this.execution = undefined; this.job = undefined; }
-  private clearAccount() { this.account = {}; this.limit = 0; this.episodes = undefined; this.nextCursor = undefined; this.analysis = undefined; this.preferences = undefined; }
+  private resetConversation() { this.messages = []; this.conversation = undefined; this.previous = undefined; this.pending = undefined; this.plan = undefined; this.planSource = undefined; this.approval = undefined; this.execution = undefined; this.job = undefined; this.history=[];this.historyCursor=undefined;this.restoredEpisodeId=undefined;this.memorySources=[];this.resultRefs=[]; }
+  private clearAccount() { this.account = {}; this.limit = 0; this.episodes = undefined; this.nextCursor = undefined; this.analysis = undefined; this.preferences = undefined; this.chats=undefined;this.chatsCursor=undefined;this.chatQuery="";this.chatArchived=false;this.memory=undefined; }
   private assertIdle() { if (this.pending || (this.execution && !terminalExecution(this.execution.status)) || (this.approval && !this.execution)) throw new Error("Check the pending request or production run before continuing."); }
+  private async readChats(query:string,archived:boolean,cursor?:string) {
+    const page=parseChatList(await this.request("/v1/conversations?"+new URLSearchParams({q:query,cursor:cursor??"",archived:String(archived),limit:"20"})));
+    this.chats=cursor?[...new Map([...(this.chats??[]),...page.chats].map(c=>[c.id,c])).values()].slice(0,500):page.chats;
+    this.chatsCursor=page.cursor===cursor?undefined:page.cursor;
+    this.chatQuery=query;this.chatArchived=archived;
+  }
+  private async readHistory(id:string,cursor?:string) {
+    const page=parseHistoryPage(id,await this.request("/v1/conversations/"+ref(id)+"/history?"+new URLSearchParams({cursor:cursor??"",limit:"20"})));
+    if(!cursor){this.resetConversation();this.conversation=id;}
+    this.history=mergeHistory(this.history,page.turns);
+    this.historyCursor=page.cursor===cursor?undefined:page.cursor;
+    this.messages=this.history.flatMap((t):StudioAiMessage[]=>[...(t.user!==undefined?[{role:"user" as const,text:t.user}]:[]),...(t.assistant!==undefined?[{role:"assistant" as const,text:t.assistant}]:[])]);
+    this.resultRefs=[...new Map(this.history.flatMap(t=>t.resultRefs).map(r=>[r.type+":"+r.id,r])).values()];
+    const last=[...this.history].reverse().find(t=>t.status==="succeeded");
+    this.previous=last?.id;
+    this.restoredEpisodeId=last?.studioEpisodeId;
+    this.memorySources=last?.memorySources??[];
+    this.remember(id);
+    this.notice=this.historyCursor?"Load remaining messages before continuing.":"Conversation restored.";
+    if(!this.historyCursor){
+      const tail=this.history.at(-1);
+      if(tail && ["queued","running"].includes(tail.status)){
+        // Reattach to a known server turn only. Never submit a new turn during recovery.
+        this.pending={text:tail.user??"",key:randomUUID(),context:aiContext(undefined,true,[]),conversation:id,turn:tail.id};
+        this.notice="Previous request is still processing.";
+      }
+    }
+  }
+  private async readMemory() {
+    const settings=await this.request("/v1/conversations/memory-settings");
+    const index=await this.request("/v1/conversations/index-status");
+    this.memory=parseMemorySettings(settings,index);
+  }
   private async refreshPolicy() {
     this.available = (await this.request("/v1/capabilities")).processing_window_open === true;
     this.limit = approvalLimit(this.account, await this.request("/v1/operating-policy"));
@@ -82,12 +135,14 @@ class DesktopAi {
   private async readExecution(id: string) {
     this.execution = parseExecution(id, await this.request("/v1/executions/" + ref(id)));
     this.notice = this.execution.message || ("Production: " + this.execution.status);
+    this.resultRefs=[...new Map([...this.resultRefs,{type:"execution" as const,id,status:this.execution.status},...this.execution.jobs.map(id=>({type:"job" as const,id,status:"succeeded"}))].map(r=>[r.type+":"+r.id,r])).values()];
   }
   private async readJob(id: string) {
     if (!jobId(id)) throw new Error("Invalid job reference.");
     const job = await this.request("/v1/jobs/" + id);
     const result = job.status === "succeeded" ? await this.request("/v1/jobs/" + id + "/artifacts/result") : {};
     this.job = parseJob(id,job,result);
+    this.resultRefs=[...new Map([...this.resultRefs,{type:"job" as const,id,status:this.job.status}].map(r=>[r.type+":"+r.id,r])).values()];
   }
   private remember(id: string) { this.recent = [id,...this.recent.filter(x=>x!==id)].slice(0,30); }
   async dispose() {
@@ -98,6 +153,7 @@ class DesktopAi {
     if (command.type === "status") return this.snapshot();
     if (this.busy) return this.snapshot();
     this.busy = true;
+    this.error=undefined;this.retryAfterMs=undefined;
     try {
       if (command.type !== "logout") {
         const work = mediaWorkStatus();
@@ -126,6 +182,7 @@ class DesktopAi {
         }
         case "send": {
           this.assertIdle();
+          if(this.historyCursor)throw new Error("Load remaining saved messages first.");
           if (typeof command.message !== "string" || !command.message.trim() || command.message.length > 4000) throw new Error("Enter a message of up to 4,000 characters.");
           this.available = (await this.request("/v1/capabilities")).processing_window_open === true;
           if (!this.available) throw new Error("AI processing is currently unavailable.");
@@ -139,31 +196,51 @@ class DesktopAi {
             if(m.published_revision!==this.planSource.revision) throw new Error("Episode revision changed. Start a new conversation.");
             pin=this.planSource;
           }
-          const context = aiContext(command.episodeId, !!this.previous, this.messages);
+          const context = aiContext(command.episodeId, !!this.previous, []);
           this.pending = { text: command.message.trim(), key: randomUUID(), context, conversation: this.conversation, previous: this.previous, source:pin };
           this.messages.push({ role: "user", text: this.pending.text });
-          this.plan = undefined; this.approval=undefined; this.execution=undefined; this.job=undefined;
+          this.plan = undefined; this.approval=undefined; this.execution=undefined; this.job=undefined;this.memorySources=[];
           await this.advance(); break;
         }
         case "poll": { if (this.pending) await this.advance(); break; }
         case "reopen": {
           this.assertIdle();
-          const id = ref(command.conversationId);
-          const conversation = await this.request("/v1/conversations/" + id);
-          if (conversation.id !== id || !Array.isArray(conversation.turns)) throw new Error("Invalid conversation response.");
-          const rows: StudioAiMessage[] = [];
-          let last: string | undefined;
-          for (const entry of [...conversation.turns].reverse().slice(-20)) {
-            const tid = ref(obj(entry).id);
-            const turn = await this.request("/v1/conversations/" + id + "/turns/" + tid);
-            if (turn.status === "succeeded" || turn.status === "failed") {
-              if (str(turn.message)) rows.push({ role: "assistant", text: str(turn.message) });
-              if (turn.status === "succeeded") last = tid;
-            }
-          }
-          this.resetConversation(); this.conversation = id; this.previous = last; this.messages = rows; this.remember(id);
-          this.notice = "Conversation restored. Older user prompts may not be returned by the gateway.";
-          break;
+          await this.readHistory(ref(command.conversationId));break;
+        }
+        case "chats": {
+          if(typeof command.query!=="string"||command.query.length>160||typeof command.archived!=="boolean"||(command.cursor!==undefined&&(!historyCursor(command.cursor)||command.cursor!==this.chatsCursor||command.query.trim()!==this.chatQuery||command.archived!==this.chatArchived)))throw new Error("Invalid saved chat search.");
+          await this.readChats(command.query.trim(),command.archived,command.cursor);
+          this.notice="Saved chats loaded.";break;
+        }
+        case "history-more": {
+          if(!this.conversation||!this.historyCursor||this.pending)throw new Error("No further saved messages.");
+          await this.readHistory(this.conversation,this.historyCursor);break;
+        }
+        case "history-change": {
+          this.assertIdle();
+          const id=ref(command.id), row=this.chats?.find(c=>c.id===id);
+          if(!row||!ticks(command.revision)||row.revision!==command.revision||!["rename","archive","restore"].includes(command.action))throw new Error("Refresh the saved chat list first.");
+          if(command.action==="rename"&&(typeof command.title!=="string"||!command.title.trim()||command.title.length>160))throw new Error("Enter a chat title of up to 160 characters.");
+          await this.request("/v1/conversations/"+id+"/"+command.action,{expected_revision:command.revision,...(command.action==="rename"?{title:command.title?.trim()}:{})});
+          if(command.action==="archive"&&this.conversation===id)this.resetConversation();
+          await this.readChats(this.chatQuery,this.chatArchived);
+          this.notice="Saved conversation updated.";break;
+        }
+        case "memory": {
+          await this.readMemory();this.notice="Memory settings loaded.";break;
+        }
+        case "memory-change": {
+          if(!this.memory||!ticks(command.revision)||command.revision!==this.memory.revision||typeof command.enabled!=="boolean"||(command.retentionDays!==undefined&&!validRetention(command.retentionDays)))throw new Error("Refresh memory settings before changing them.");
+          await this.request("/v1/conversations/memory-settings",{historical_enabled:command.enabled,expected_revision:command.revision,...(command.retentionDays===undefined?{}:{retention_days:command.retentionDays})});
+          await this.readMemory();this.notice="Memory settings saved.";break;
+        }
+        case "prepared": {
+          const id=ref(command.episodeId);
+          const job=await this.request("/v1/episodes/"+id);
+          const manifest=await this.request("/v1/episodes/"+id+"/manifest");
+          if(job.id!==id)throw new Error("Prepared episode receipt did not match.");
+          this.notice="Prepared episode: "+(str(job.status)||"Unknown status")+(manifest.output_video?" · export reported":"");
+          this.resultRefs=[...new Map([...this.resultRefs,{type:"episode" as const,id,status:str(job.status)}].map(r=>[r.type+":"+r.id,r])).values()];break;
         }
         case "episodes": {
           if (typeof command.query!=="string" || command.query.length>200 || (command.cursor!==undefined&&!studioId(command.cursor))) throw new Error("Invalid episode search.");
@@ -256,7 +333,7 @@ class DesktopAi {
         }
         default: throw new Error("Unsupported AI command.");
       }
-    } catch (error) { this.notice = safeMessage(error); }
+    } catch (error) { this.error=safeMessage(error);this.notice=this.error; }
     finally { this.busy = false; }
     return this.snapshot();
   }
@@ -274,8 +351,10 @@ class DesktopAi {
     if (turn.status === "queued" || turn.status === "running") { this.notice = turn.status === "queued" ? "Waiting for the assistant…" : "Preparing your response…"; return; }
     if (turn.status === "succeeded") {
       this.previous = ref(turn.id ?? pending.turn);
+      this.memorySources=[...new Set(rows(turn.memory_sources).filter(x=>hexId(x.turn_id)).map(x=>x.conversation_id).filter(hexId))].slice(0,4);
       this.messages.push({role:"assistant",text:str(turn.message)||"Response received."});
       this.planSource=pending.source;
+      this.restoredEpisodeId=pending.source?.id??this.restoredEpisodeId;
       const proposed=parsePlan(turn,this.available,this.limit);
       this.plan=proposed?{...proposed,canApprove:!!pending.source&&proposed.canApprove}:undefined;
       this.notice = this.plan ? "Proposal ready. No media operation has been executed." : "Response complete.";
@@ -299,7 +378,7 @@ export function installStudioAiIpc() {
   ipcMain.handle("studio-ai:command", async (event, command: StudioAiCommand) => {
     const url = event.senderFrame?.url ?? "";
     if (!trusted.has(event.sender.id) || event.senderFrame !== event.sender.mainFrame || !(url.startsWith("file:") && /\/renderer\/index\.html(?:[?#]|$)/.test(url) || /^http:\/\/127\.0\.0\.1:5173(?:\/|$)/.test(url))) throw new Error("AI is available only inside the Studio window.");
-    if (!command || typeof command !== "object" || !["status","refresh","poll","new","logout","login","send","reopen","episodes","analyze","preferences","approve","execution","control","clip","job","preview"].includes(command.type)) throw new Error("Invalid AI command.");
+    if (!command || typeof command !== "object" || !["status","refresh","poll","new","logout","login","send","reopen","episodes","analyze","preferences","approve","execution","control","clip","job","preview","chats","history-more","history-change","memory","memory-change","prepared"].includes(command.type)) throw new Error("Invalid AI command.");
     let client = windows.get(event.sender.id);
     if (!client) { client = new DesktopAi(); windows.set(event.sender.id,client); }
     return client.run(command);
