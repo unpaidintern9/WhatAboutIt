@@ -95,10 +95,10 @@ class DesktopAi {
   }
   private async request(path: string, body?: Json) {
     if (!this.signedIn) throw new Error("Sign in first.");
-    if (this.expires - Date.now() < 60000) this.setToken(await this.call("/auth/refresh", {}, false));
+    if (this.expires - Date.now() < 60000) this.setToken(await this.call("/auth/refresh", {}, true));
     return this.call(path, body);
   }
-  private resetConversation() { this.messages = []; this.conversation = undefined; this.previous = undefined; this.pending = undefined; this.plan = undefined; this.planSource = undefined; this.approval = undefined; this.execution = undefined; this.job = undefined; this.history=[];this.historyCursor=undefined;this.restoredEpisodeId=undefined;this.memorySources=[];this.resultRefs=[];this.editorial=undefined;this.quality=undefined;this.continuation=undefined;this.playback=undefined;this.followedContinuations.clear();this.playback=undefined;this.selectedResult=undefined; }
+  private resetConversation() { this.messages = []; this.conversation = undefined; this.previous = undefined; this.pending = undefined; this.plan = undefined; this.planSource = undefined; this.approval = undefined; this.execution = undefined; this.job = undefined; this.history=[];this.historyCursor=undefined;this.restoredEpisodeId=undefined;this.memorySources=[];this.resultRefs=[];this.editorial=undefined;this.quality=undefined;this.continuation=undefined;this.playback=undefined;this.followedContinuations.clear();this.selectedResult=undefined; }
   private clearAccount() { this.account = {}; this.limit = 0; this.episodes = undefined; this.nextCursor = undefined; this.analysis = undefined; this.preferences = undefined; this.chats=undefined;this.chatsCursor=undefined;this.chatQuery="";this.chatArchived=false;this.memory=undefined;this.knowledge=undefined;this.matches=undefined;this.knowledgeText=undefined;this.capabilities=[]; }
   private assertIdle() { if (this.pending || (this.execution && !terminalExecution(this.execution.status)) || (this.approval && !this.execution)) throw new Error("Check the pending request or production run before continuing."); }
   private async readChats(query:string,archived:boolean,cursor?:string) {

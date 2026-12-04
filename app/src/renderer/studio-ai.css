@@ -134,3 +134,21 @@ body .studio-shell--review .edit-studio-actions>.review-ai-toggle[aria-expanded=
 .review-ai-dock .studio-ai-embedded .studio-ai-coverage{grid-template-columns:1fr}
 .review-ai-dock .studio-ai-status{font-size:10px}
 @media(max-width:800px){body .studio-shell--review .edit-studio.ai-review-open .edit-studio-workspace{grid-template-columns:minmax(0,1fr);overflow:visible}.review-ai-dock{grid-column:1;grid-row:2;border-left:0;border-top:1px solid var(--color-border);min-height:300px;max-height:410px}}
+
+/* Sprint 24 parity: inline evidence, narrow local edit mode, media ticket player. */
+.studio-ai-local-chat{min-height:0;display:flex;flex-direction:column;gap:8px;flex:1}
+.studio-ai-local-chat .studio-ai-thread{flex:1;min-height:100px}
+.studio-ai-local-chat .studio-ai-composer{display:flex;flex-direction:row;align-items:end;gap:6px}
+.studio-ai-local-chat .studio-ai-composer textarea{flex:1;min-width:0}
+.studio-ai-local-chat :is(video,audio),.studio-ai-media :is(video,audio){width:100%;max-height:260px;display:block;border-radius:8px;background:var(--color-background);margin:6px 0}
+.studio-ai-producer{display:grid;gap:8px;width:100%;min-width:0;margin-top:8px}
+.studio-ai-producer code{display:block;overflow-wrap:anywhere;font-size:10px}
+.studio-ai-quote{border-left:2px solid var(--color-accent);padding-left:8px;margin:8px 0}
+.studio-ai-quote blockquote{margin:4px 0;color:var(--color-text);font-size:12px;line-height:1.5;white-space:pre-wrap}
+.studio-ai-knowledge{display:grid;gap:8px;margin-top:8px}
+.studio-ai-top-actions button{display:inline-flex;align-items:center;justify-content:center;gap:4px}
+.studio-ai-composer-options{margin-left:auto;max-width:190px}
+.studio-ai-composer-options>summary{padding:5px 8px;list-style:none}
+.studio-ai-composer-options>label{font-size:11px;white-space:normal}
+.review-ai-dock .studio-ai-media video{max-height:170px}
+.review-ai-dock .studio-ai-local-chat .studio-ai-composer{margin-top:auto}

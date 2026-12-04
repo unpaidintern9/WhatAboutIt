@@ -4,6 +4,10 @@ import type {AiMemorySettings,AiResultReference} from "../../shared/studio-ai-hi
 import {terminalExecution} from "../../shared/studio-ai-production";
 import {StudioAiLocalTools,type LocalToolsProps} from "./StudioAiLocalTools";
 import {StudioAiProductionPanel} from "./StudioAiProductionPanel";
+import {StudioAiLocalChat} from "./StudioAiLocalChat";
+import {StudioAiProducerDetails} from "./StudioAiProducerDetails";
+import {StudioAiKnowledgePanel} from "./StudioAiKnowledgePanel";
+import {Settings as SettingsIcon,SquarePen} from "lucide-react";
 
 type Episode={id:string;title:string};
 type Props={invoke?:(command:StudioAiCommand)=>Promise<StudioAiSnapshot>;episode?:Episode;localTools?:LocalToolsProps;embedded?:boolean};
@@ -17,12 +21,16 @@ function MemoryForm({memory,busy,act}:{memory:AiMemorySettings;busy:boolean;act:
     <label className="studio-ai-checkbox"><input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)}/>Use relevant past conversations</label>
     <label>Retention for new conversations (days)<input type="number" min="1" max="3650" value={days} placeholder="No new limit" onChange={e=>setDays(e.target.value)}/></label>
     {memory.indexed!==undefined&&memory.eligible!==undefined&&<small>{memory.indexed} of {memory.eligible} eligible turns indexed.</small>}
+    <details><summary>Memory indexing details</summary><small>Partial: {memory.partial??"—"} · Opted out: {memory.optedOut??"—"} · Chunks: {memory.chunks??"—"} / {memory.capacity??"—"}</small></details>
     <small>Disabling historical retrieval does not delete saved conversations.</small>
     <button type="submit" disabled={busy}>Save memory settings</button>
   </form>;
 }
 export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Props){
   const [state,setState]=useState<StudioAiSnapshot>();
+  const [localMode,setLocalMode]=useState(false);
+  const [indexable,setIndexable]=useState(true);
+  const [resultId,setResultId]=useState<string>();
   const [panel,setPanel]=useState<Panel>();
   const [code,setCode]=useState("");
   const [message,setMessage]=useState("");
@@ -57,15 +65,16 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
       setState(v);
       if(!v.signedIn){setMessage("");setCloudEpisode(undefined);setUseEpisode(true);}
       if(!v.error){
-        if(command.type==="new"){setCloudEpisode(undefined);setUseEpisode(true);setMessage("");follow.current=true;}
+        if(command.type==="new"){setCloudEpisode(undefined);setUseEpisode(true);setMessage("");setResultId(undefined);setIndexable(true);follow.current=true;}
         if(command.type==="reopen"||command.type==="history-more"){
           const id=v.restoredEpisodeId;
           setCloudEpisode(id?{id,title:v.episodes?.find(e=>e.id===id)?.title??(episode?.id===id?episode.title:"Saved episode")}:undefined);
           setUseEpisode(false);setPanel(undefined);follow.current=true;
         }
         if(command.type==="chats")setLoadedHistory({query:command.query.trim(),archived:command.archived});
-        if(command.type==="send"){setMessage("");follow.current=true;setPanel(undefined);}
+        if(command.type==="send"){setMessage("");setIndexable(true);follow.current=true;setPanel(undefined);}
       }
+      if(command.type==="send"&&v.pending){setMessage("");setIndexable(true);}
       if(v.pending||v.execution&&!terminalExecution(v.execution.status))setMonitoring(!v.error||!!v.retryAfterMs);
       return v;
     }catch(e){if(mounted.current){setError(e instanceof Error?e.message:"AI request unavailable.");setMonitoring(false);}return undefined;}
@@ -98,21 +107,22 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
     if(locked||!state?.signedIn)return;
     void(async()=>{if(state.conversationId){if(!window.confirm("Start a separate chat for the selected local text?"))return;const v=await act({type:"new"});if(!v||v.error)return;}setCloudEpisode(undefined);setUseEpisode(false);setMessage(text);setPanel(undefined);composer.current?.focus();})();
   }
-  function ask(text:string){setMessage(text);if(selectedEpisode)setUseEpisode(true);setPanel(undefined);composer.current?.focus();}
+  function ask(text:string){setResultId(undefined);setMessage(text);if(selectedEpisode)setUseEpisode(true);setPanel(undefined);setLocalMode(false);composer.current?.focus();}
+  function selectResult(id:string){if(locked)return;if(message.trim()&&!window.confirm("Replace the unsent message?"))return;setResultId(id);setUseEpisode(false);setMessage("Make another version of this edit: ");setPanel(undefined);setLocalMode(false);composer.current?.focus();}
   function openResult(r:AiResultReference){setPanel(undefined);dispatch(r.type==="execution"?{type:"execution",executionId:r.id}:r.type==="job"?{type:"job",jobId:r.id}:{type:"prepared",episodeId:r.id});}
   const status=error||state?.error||(waiting?state?.notice:undefined);
   const canSend=!!state?.signedIn&&state.available&&!locked&&!state.historyCursor&&!differentEpisode&&!!message.trim();
   return <section className={"studio-ai-view studio-ai-compact"+(embedded?" studio-ai-embedded":"")} aria-label="AI Assistant">
     <header className="studio-ai-top">
       <div><h2>{embedded?"Ask about this episode":"Assistant"}</h2><span className="studio-ai-subtle">{state?.signedIn?(state.available?"Private studio":"Cloud processing unavailable"):"Your private studio"}</span></div>
-      <div className="studio-ai-top-actions">{state?.signedIn&&<button type="button" disabled={locked} onClick={newChat}>+ New chat</button>}<button type="button" aria-expanded={panel==="settings"} onClick={()=>toggle("settings")}>Settings</button></div>
+      <div className="studio-ai-top-actions">{state?.signedIn&&<button type="button" aria-label="New chat" title="New chat" disabled={locked} onClick={newChat}><SquarePen size={14}/>{!embedded&&" New chat"}</button>}<button type="button" aria-label="Assistant settings" title="Settings" aria-expanded={panel==="settings"} onClick={()=>toggle("settings")}><SettingsIcon size={14}/>{!embedded&&" Settings"}</button></div>
     </header>
     <div className="studio-ai-shortcuts" aria-label="Assistant tools">
       {state?.signedIn&&!embedded&&<><button type="button" aria-expanded={panel==="history"} onClick={()=>toggle("history")}>Chats</button><button type="button" aria-expanded={panel==="episodes"} onClick={()=>toggle("episodes")}>Cloud episodes</button><button type="button" aria-expanded={panel==="content"} onClick={()=>toggle("content")}>Results</button></>}
-      {localTools&&<button type="button" aria-expanded={panel==="local"} onClick={()=>toggle("local")}>Local files</button>}
+      {localTools&&<><button type="button" aria-pressed={localMode} onClick={()=>{setLocalMode(x=>!x);setPanel(undefined);}}>{localMode?"Back to cloud chat":"Local edit"}</button><button type="button" aria-expanded={panel==="local"} onClick={()=>toggle("local")}>Local files</button></>}
       {state?.signedIn&&<span className="studio-ai-source">{useEpisode&&selectedEpisode?selectedEpisode.title:state.restoredEpisodeId?"Saved episode context":"General chat"}</span>}
     </div>
-    {differentEpisode&&<div className="studio-ai-status" role="status">The current chat belongs to another episode. Start a new chat to use this episode.</div>}
+    {!localMode&&differentEpisode&&<div className="studio-ai-status" role="status">The current chat belongs to another episode. Start a new chat to use this episode.</div>}
     {panel==="local"&&localTools&&<StudioAiLocalTools {...localTools} onAsk={state?.signedIn&&!locked?stageLocalPrompt:undefined}/>}
     {panel==="history"&&state?.signedIn&&<section className="studio-ai-drawer" aria-label="Saved chats">
       <form className="studio-ai-inline" onSubmit={e=>{e.preventDefault();dispatch({type:"chats",query:historyQuery,archived});}}>
@@ -144,11 +154,13 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
     {panel==="settings"&&<section className="studio-ai-drawer" aria-label="Assistant settings">
       {state?.signedIn?<><div className="studio-ai-inline"><button type="button" disabled={busy} onClick={()=>dispatch({type:"memory"})}>Conversation memory</button><button type="button" disabled={busy} onClick={()=>dispatch({type:"preferences"})}>Preferences</button><button type="button" disabled={busy} onClick={()=>dispatch({type:"refresh"})}>Check connection</button><button type="button" disabled={busy} onClick={()=>dispatch({type:"logout"})}>Sign out</button></div>
       {state.maxApprovalUsd!==undefined&&<small className="studio-ai-subtle">Available per-plan approval: ${state.maxApprovalUsd.toFixed(2)}. Backend policy is rechecked before execution.</small>}
+      <details><summary>Knowledge library</summary><StudioAiKnowledgePanel state={state} busy={busy} act={dispatch}/></details>
+      {!!state.capabilities?.length&&<details><summary>Available production presets</summary>{state.capabilities.map(x=><p key={x}>{x}</p>)}</details>}
       {state.memory&&<MemoryForm key={state.memory.revision} memory={state.memory} busy={busy} act={dispatch}/>}
       {state.preferences?.map((p,i)=><p key={i}><strong>{p.category}</strong> · {p.summary}</p>)}
       </>:<p className="studio-ai-subtle">Sign in to manage cloud memory and saved conversations. Local editing does not require AI access.</p>}
     </section>}
-    {!invoke||!state?.signedIn?<div className="studio-ai-signin">
+    {localMode&&localTools?<StudioAiLocalChat tools={localTools}/>:!invoke||!state?.signedIn?<div className="studio-ai-signin">
       <h3>What are we creating today?</h3>
       <p>Use local recordings without an AI connection, or connect to your private assistant.</p>
       {invoke&&<form className="studio-ai-inline" onSubmit={e=>{e.preventDefault();const value=code;setCode("");dispatch({type:"login",code:value});}}><input type="password" aria-label="Private access code" autoComplete="off" value={code} maxLength={256} onChange={e=>setCode(e.target.value)} required placeholder="Private access code"/><button className="studio-ai-primary" disabled={busy||!code.trim()}>Connect</button></form>}
@@ -156,15 +168,15 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
     </div>:<>
       <div ref={thread} className="studio-ai-thread" onScroll={e=>{const el=e.currentTarget;follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<70;}}>
         {!state.messages.length&&!state.analysis&&!state.job&&<div className="studio-ai-welcome"><h3>{embedded?"How can I help with this edit?":"What are we creating today?"}</h3><p>{embedded?"Ask about your episode, or open local files.":"Find great moments, refine a clip, or plan your next episode."}</p><div className="studio-ai-inline"><button type="button" onClick={()=>ask("Find the best standalone highlights using retained transcript evidence. Do not render yet.")}>Find highlights</button><button type="button" onClick={()=>ask("Prepare a plan for social reels. Preserve the original speech and source recordings.")}>Create reels</button><button type="button" onClick={()=>ask("Review the episode audio and suggest supported improvements.")}>Improve audio</button></div></div>}
-        {!differentEpisode&&state.messages.map((row,i)=><article key={i} className={"studio-ai-message "+row.role}><strong>{row.role==="user"?"You":"Studio"}</strong><p>{row.text}</p></article>)}
+        {!differentEpisode&&state.messages.map((row,i)=><article key={i} className={"studio-ai-message "+row.role}><strong>{row.role==="user"?"You":"Studio"}</strong><p>{row.text}</p>{row.producer&&<StudioAiProducerDetails value={row.producer} grant={state.playback} busy={busy||state.pending} act={dispatch} select={selectResult}/>} {row.role==="assistant"&&!row.producer&&row.turnId&&state.history?.some(t=>t.id===row.turnId)&&<button type="button" disabled={busy} onClick={()=>dispatch({type:"turn-details",turnId:row.turnId!})}>View saved evidence</button>}</article>)}
         {!differentEpisode&&state.historyCursor&&<button type="button" disabled={busy} onClick={()=>dispatch({type:"history-more"})}>Load remaining messages</button>}
         {!embedded&&!!state.memorySources?.length&&<details className="studio-ai-evidence"><summary>Previous conversation context used</summary>{state.memorySources.map((id,i)=><button key={id} type="button" disabled={locked} onClick={()=>dispatch({type:"reopen",conversationId:id})}>Open source {i+1}</button>)}</details>}
-        {!differentEpisode&&<StudioAiProductionPanel state={{...state,analysis:state.analysis?.id===selectedEpisode?.id?state.analysis:undefined}} busy={busy||state.pending} act={dispatch} ask={ask}/>}
+        {!differentEpisode&&<StudioAiProductionPanel state={{...state,analysis:state.analysis?.id===selectedEpisode?.id?state.analysis:undefined}} busy={busy||state.pending} act={dispatch} ask={ask} selectResult={selectResult}/>}
       </div>
       {status&&<div className="studio-ai-status" role={error||state.error?"alert":"status"}><span>{status}</span>{waiting&&<button type="button" disabled={busy} onClick={()=>{if(monitoring)setMonitoring(false);else{setMonitoring(true);dispatch(state.pending?{type:"poll"}:{type:"execution"});}}}>{monitoring?"Pause updates":"Check status"}</button>}</div>}
-      <form className="studio-ai-composer" onSubmit={e=>{e.preventDefault();if(canSend)dispatch({type:"send",message,...(selectedEpisode&&useEpisode?{episodeId:selectedEpisode.id}:{})});}}>
+      <form className="studio-ai-composer" onSubmit={e=>{e.preventDefault();if(canSend)dispatch({type:"send",message,indexable,...(resultId?{resultId}:selectedEpisode&&useEpisode?{episodeId:selectedEpisode.id}:{})});}}>
         <textarea ref={composer} aria-label="Message" rows={1} value={message} maxLength={4000} onChange={e=>setMessage(e.target.value)} placeholder={embedded?"Ask about this episode…":"What do you want to create?"} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();if(canSend)e.currentTarget.form?.requestSubmit();}}}/>
-        <div className="studio-ai-composer-footer">{selectedEpisode&&<label className="studio-ai-checkbox studio-ai-context"><input type="checkbox" checked={useEpisode} onChange={e=>setUseEpisode(e.target.checked)} disabled={locked}/>Use {selectedEpisode.title}</label>}<button className="studio-ai-primary studio-ai-send" type="submit" aria-label="Send message" disabled={!canSend}>↑</button></div>
+        <div className="studio-ai-composer-footer">{resultId?<button type="button" disabled={locked} onClick={()=>setResultId(undefined)}>Selected edit · clear</button>:selectedEpisode&&<label className="studio-ai-checkbox studio-ai-context"><input type="checkbox" checked={useEpisode} onChange={e=>setUseEpisode(e.target.checked)} disabled={locked}/>Use {selectedEpisode.title}</label>}<details className="studio-ai-composer-options"><summary aria-label="Message options" title="Message options">⋯</summary><label className="studio-ai-checkbox"><input type="checkbox" checked={!indexable} disabled={locked} onChange={e=>setIndexable(!e.target.checked)}/>Exclude next message from historical recall</label></details><button className="studio-ai-primary studio-ai-send" type="submit" aria-label="Send message" disabled={!canSend}>↑</button></div>
       </form>
     </>}
   </section>;
