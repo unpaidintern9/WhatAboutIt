@@ -152,3 +152,8 @@ body .studio-shell--review .edit-studio-actions>.review-ai-toggle[aria-expanded=
 .studio-ai-composer-options>label{font-size:11px;white-space:normal}
 .review-ai-dock .studio-ai-media video{max-height:170px}
 .review-ai-dock .studio-ai-local-chat .studio-ai-composer{margin-top:auto}
+
+/* Sprint 26 verified local plans remain inside the existing Review dock. */
+.studio-ai-local-chat[aria-label="Verified local editing"]{overflow:auto;min-height:0;gap:8px}
+.studio-ai-local-chat[aria-label="Verified local editing"] code{overflow-wrap:anywhere;font-size:10px}
+.studio-ai-local-chat[aria-label="Verified local editing"] .studio-ai-highlight small{display:block;overflow-wrap:anywhere}

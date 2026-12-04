@@ -1,0 +1,61 @@
+import {useEffect,useRef,useState} from "react";
+import type {StudioAiCommand,StudioAiSnapshot} from "../../shared/studio-ai";
+import type {LocalPlanReceipt,LocalPlanReview} from "../../shared/studio-ai-v26-types";
+import {draftIdentity} from "../../shared/studio-ai-v26";
+import {parseVerifiedLocalRequest} from "../../shared/studio-ai-v26-request";
+import type {LocalToolsProps} from "./StudioAiLocalTools";
+type Invoke=(command:StudioAiCommand)=>Promise<StudioAiSnapshot|undefined>;
+const clock=(ticks:number)=>{const s=ticks/90000;return Math.floor(s/60)+":"+String((s%60).toFixed(3)).padStart(6,"0");};
+export function StudioAiVerifiedPlan({tools,invoke,signedIn}:{tools:LocalToolsProps;invoke?:Invoke;signedIn:boolean}){
+ const [request,setRequest]=useState(""),[advanced,setAdvanced]=useState(""),[quantize,setQuantize]=useState(false),[review,setReview]=useState<LocalPlanReview>(),[receipt,setReceipt]=useState<LocalPlanReceipt>(),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
+ const epoch=useRef(0),running=useRef(false),expected=useRef<string|undefined>(undefined);
+ const draft=tools.draft,media=tools.media;
+ const ready=!!invoke&&signedIn&&!!tools.onApplyVerified&&!!draft?.episodeId&&draft.episodeId===tools.episode?.id&&media?.episodeId===draft.episodeId&&!tools.loading&&!tools.disabled&&tools.saved===true&&!draft.hasUnsavedChanges;
+ const stale=!!review&&(!ready||String(draft?.version)!==review.draft.draft_revision||review.expires_at<=Date.now()||!draft||draftIdentity(draft)!==expected.current);
+ useEffect(()=>{epoch.current++;setReview(undefined);setReceipt(undefined);setNotice("");setBusy(false);expected.current=undefined;},[tools.episode?.id]);
+ useEffect(()=>()=>{epoch.current++;},[]);
+ async function run(action:(g:number)=>Promise<void>){if(running.current||!invoke)return;running.current=true;setBusy(true);setNotice("");const g=epoch.current;try{await action(g);}catch(e){if(g===epoch.current)setNotice(e instanceof Error?e.message:"Verified local operation unavailable.");}finally{running.current=false;if(g===epoch.current)setBusy(false);}}
+ function prepare(){
+  if(!ready||!draft||!media||!invoke)return;
+  void run(async g=>{
+   const ops=advanced.trim()?JSON.parse(advanced):parseVerifiedLocalRequest(request,draft,media);
+   if(!Array.isArray(ops))throw new Error("Advanced input must be an array of exact operations for this local episode.");
+   const identity=draftIdentity(draft);setReview(undefined);setReceipt(undefined);expected.current=identity;
+   setNotice("Checking saved draft and hashing local originals. No media is uploaded.");
+   const result=await invoke({type:"local-plan-prepare",episodeId:draft.episodeId!,expectedIdentity:identity,operations:ops,allowQuantization:quantize});
+   if(g!==epoch.current)return;
+   if(!result||result.error||!result.localReview||result.localReview.draft.episode_id!==draft.episodeId||result.localReview.draft.draft_revision!==String(draft.version))throw new Error(result?.error??"Exact local proposal not returned.");
+   setReview(result.localReview);setNotice("Review the exact operation values and source timing. No changes made.");
+  });
+ }
+ function approve(){if(!review||stale||!invoke||!tools.onApplyVerified)return;const plan=review;
+  void run(async g=>{
+   setNotice("Waiting for explicit approval and independent source recheck.");
+   const result=await invoke({type:"local-plan-approve",id:plan.id,hash:plan.plan_hash});
+   if(g!==epoch.current)return;
+   const a=result?.localAuthorization;
+   if(!result||result.error||!a||a.review.id!==plan.id||a.review.plan_hash!==plan.plan_hash)throw new Error(result?.error??"No verified apply authorization returned.");
+   const applied=tools.onApplyVerified!(a);setReceipt(applied);setReview(undefined);setNotice("Applied to the editable draft through the existing save queue. Review or Undo before export.");
+  });
+ }
+ function discard(){setReview(undefined);expected.current=undefined;void run(async()=>{await invoke?.({type:"local-plan-clear"});});}
+ return <section className="studio-ai-local-chat" aria-label="Verified local editing">
+ <p className="studio-ai-subtle">Verified draft editing · no cloud media upload. Explicit source times only. Recording and export settings are unchanged.</p>
+ {!signedIn&&<p>Connect to the private AI workspace before reviewing a shared plan. Existing offline editing remains available.</p>}
+ {!ready&&signedIn&&<p>Open Review, finish recording and save the current draft first. Cloud-only and imported originals are held.</p>}
+ <form className="studio-ai-memory-form" onSubmit={e=>{e.preventDefault();prepare();}}>
+ <label>Local edit request<textarea rows={2} maxLength={1000} value={request} disabled={busy} onChange={e=>{setRequest(e.target.value);setReview(undefined);}} placeholder="Cut 01:20 to 01:23"/></label>
+ <small>Try “use camera two from 00:10 to 00:20” or “set guest mic gain to 1.2”.</small>
+ <details><summary>Advanced source operations</summary><p>Only enter reviewed operation arrays for this local source. A cloud plan is not automatically mapped to these files.</p><textarea aria-label="Exact local operations JSON" rows={4} maxLength={32000} value={advanced} disabled={busy} onChange={e=>{setAdvanced(e.target.value);setReview(undefined);}} placeholder='[{"kind":"cut","start_ticks":90000,"end_ticks":180000,"reason":"Reviewed pause","evidence_reference":"reviewed"}]'/><label className="studio-ai-checkbox"><input type="checkbox" checked={quantize} disabled={busy} onChange={e=>{setQuantize(e.target.checked);setReview(undefined);}}/>Allow explicitly reviewed nearest-millisecond rounding</label></details>
+ <button className="studio-ai-primary" disabled={busy||!ready||!request.trim()&&!advanced.trim()}>Verify & prepare</button>
+ </form>
+ {review&&<section className="studio-ai-card"><strong>Exact local proposal</strong><small>{review.draft.assets.length} originals hashed · revision {review.draft.draft_revision}</small>
+ {review.plan.operations.map((op,i)=><article key={i} className="studio-ai-highlight"><strong>{op.kind} · {clock(op.start_ticks)}–{clock(op.end_ticks)}</strong><p>{op.reason}</p>{"asset_id" in op&&<small>Track: {op.asset_id}</small>}{"gain" in op&&<p>Gain {op.gain}× (volume {op.gain*100}%)</p>}{"brightness" in op&&<p>Brightness {op.brightness} ({Math.round(op.brightness*100)} editor units)</p>}{"layout" in op&&<small>{op.layout}</small>}{"text" in op&&<p>Caption: {op.text}</p>}</article>)}
+ {review.timing.some(t=>t.rounding_error_ticks!==0)&&<details open><summary>Timing conversion requires review</summary>{review.timing.filter(t=>t.rounding_error_ticks!==0).map((t,i)=><p key={i}>{t.source_ticks} ticks → {t.milliseconds} ms ({t.rounding_error_ticks} ticks)</p>)}</details>}
+ <details><summary>Exact plan hash and source receipts</summary><code>{review.plan_hash}</code>{review.draft.assets.map(a=><p key={a.asset_id}>{a.asset_id} · {a.bytes.toLocaleString()} bytes · <code>{a.sha256}</code></p>)}<p>Fixed normalized shared metadata; only listed local operations are applied. Existing export profile is not altered.</p></details>
+ {stale&&<p>Draft changed or approval expired. Verify a fresh plan.</p>}
+ <div className="studio-ai-inline"><button type="button" className="studio-ai-primary" disabled={busy||stale} onClick={approve}>Approve exact edits</button><button type="button" disabled={busy} onClick={discard}>Discard</button></div></section>}
+ {receipt&&<section className="studio-ai-card"><strong>Local edit receipt</strong><small>Draft {receipt.before_revision} → {receipt.after_revision}</small><p>Save queue: {tools.saved&&String(draft?.version)===receipt.after_revision?"Studio reports saved":"Queued / pending review"}. Originals were verified. This is not a rendered or owner-approved production result.</p><details><summary>Receipt details</summary><code>{receipt.plan_hash}</code><p>Session Undo: {receipt.undo_reference}</p><p>Verified original hashes: {receipt.asset_hash_checks.length}</p></details><button type="button" onClick={tools.onReview}>Open Review</button></section>}
+ {notice&&<p role="status">{notice}</p>}
+ </section>;
+}

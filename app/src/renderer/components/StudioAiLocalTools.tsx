@@ -4,9 +4,10 @@ import type { ReviewMediaInventory } from "../../shared/review-media";
 import type { LocalTranscriptionResult } from "../../shared/local-transcription";
 import type { LocalAiEdit } from "../../shared/studio-ai-local-edit";
 import type {LocalProposal} from "../../shared/studio-ai-local-planner";
+import type {LocalPlanAuthorization,LocalPlanReceipt} from "../../shared/studio-ai-v26-types";
 import type {ReviewMediaTreatmentPreview} from "../../shared/review-media";
 type Episode={id:string;title:string};
-export type LocalToolsProps={episode?:Episode;episodes:Episode[];draft?:TimelineDraft;media?:ReviewMediaInventory;loading:boolean;disabled:boolean;onOpen:(id:string)=>Promise<void>;onChoose?:()=>Promise<void>;onApply:(edit:LocalAiEdit)=>void;onApplyProposal?:(proposal:LocalProposal)=>void;onPreviewProposal?:(proposal:LocalProposal)=>Promise<ReviewMediaTreatmentPreview>;onTranscribe?:()=>Promise<LocalTranscriptionResult>;onCancel?:()=>Promise<void>;onVerify?:()=>Promise<string>;onReview:()=>void;onAsk?:(text:string)=>void};
+export type LocalToolsProps={episode?:Episode;episodes:Episode[];draft?:TimelineDraft;media?:ReviewMediaInventory;loading:boolean;disabled:boolean;saved?:boolean;onApplyVerified?:(authorization:LocalPlanAuthorization)=>LocalPlanReceipt;onOpen:(id:string)=>Promise<void>;onChoose?:()=>Promise<void>;onApply:(edit:LocalAiEdit)=>void;onApplyProposal?:(proposal:LocalProposal)=>void;onPreviewProposal?:(proposal:LocalProposal)=>Promise<ReviewMediaTreatmentPreview>;onTranscribe?:()=>Promise<LocalTranscriptionResult>;onCancel?:()=>Promise<void>;onVerify?:()=>Promise<string>;onReview:()=>void;onAsk?:(text:string)=>void};
 export function StudioAiLocalTools({episode,episodes,draft,media,loading,disabled,onOpen,onChoose,onApply,onTranscribe,onCancel,onVerify,onReview,onAsk}:LocalToolsProps){
   const [search,setSearch]=useState("");
   const [selected,setSelected]=useState("");

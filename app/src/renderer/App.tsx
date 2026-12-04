@@ -44,6 +44,8 @@ import "./studio-ai.css";
 import { StudioAiAssistant } from "./components/StudioAiAssistant";
 import { applyLocalAiEdit } from "../shared/studio-ai-local-edit";
 import {applyLocalProposal,type LocalProposal} from "../shared/studio-ai-local-planner";
+import {applyStudioPlan,draftIdentity} from "../shared/studio-ai-v26";
+import type {LocalPlanAuthorization,LocalPlanReceipt} from "../shared/studio-ai-v26-types";
 
 type View = "tools" | "home" | "new-episode" | "device-setup" | "recording" | "timeline-review" | "auto-edit-review" | "export" | "hardware-test" | "settings" | "learn" | "practice" | "theme-editor" | "ai-assistant";
 type TimelineSaveState = "saved" | "saving" | "failed";
@@ -453,6 +455,9 @@ export default function App() {
   const [autoEditError, setAutoEditError] = useState<string | undefined>();
   const [appUpdateStatus, setAppUpdateStatus] = useState<AppUpdateStatus>(() => createInitialAppUpdateStatus("0.2.0", false));
   const [timelineSaveState, setTimelineSaveState] = useState<TimelineSaveState>("saved");
+  const verifiedLocalRef=useRef({draft:timelineDraft,media:reviewMedia,loading:reviewMediaLoading,saveState:timelineSaveState});
+  verifiedLocalRef.current={draft:timelineDraft,media:reviewMedia,loading:reviewMediaLoading,saveState:timelineSaveState};
+  const usedLocalAuthorizations=useRef(new Set<string>());
   const timelineAutosaveTimerRef = useRef<number | undefined>(undefined);
   const workspaceRef = useRef<HTMLElement | null>(null);
   const pendingTimelineSaveRef = useRef<{ episodeId: string; draft: TimelineDraft } | undefined>(undefined);
@@ -970,6 +975,19 @@ export default function App() {
     const result = await studio.autoSyncReviewMedia(activeEpisode.id);
     if (Object.keys(result.offsetsMs).length > 0) queueTimelineDraftChange(updateTimelineSyncOffsets(timelineDraft, result.offsetsMs));
     return result.message;
+  }
+
+  function applyVerifiedLocalAuthorization(auth:LocalPlanAuthorization):LocalPlanReceipt {
+    const current=verifiedLocalRef.current,p=auth.review;
+    if(recordingService.hasActiveCapture()||current.loading||current.saveState!=="saved"||pendingTimelineSaveRef.current||!current.media||activeEpisodeRef.current?.id!==p.draft.episode_id||current.media.episodeId!==p.draft.episode_id||current.draft.hasUnsavedChanges||draftIdentity(current.draft)!==auth.expected_identity||usedLocalAuthorizations.current.has(p.id)||Date.now()-Date.parse(auth.approved_at)>60000)throw new Error("The live draft changed, is unsaved, or the approval is stale. Verify again.");
+    const assets=[current.media.program,...current.media.cameras,...current.media.audio];
+    if(p.draft.assets.some(x=>!assets.some(y=>y.id===x.asset_id&&y.status==="ready"&&y.sourceVersion===x.source_revision&&y.sizeBytes===x.bytes)))throw new Error("Review source changed after approval.");
+    const next=applyStudioPlan(current.draft,p.draft,p.plan,p.timing.some(t=>t.rounding_error_ticks!==0),auth.approved_at);
+    if(draftIdentity(next)!==auth.after_identity||next.history.at(-1)?.id!==auth.undo_reference)throw new Error("Local draft result differs from the exact verified plan.");
+    usedLocalAuthorizations.current.add(p.id);
+    if(usedLocalAuthorizations.current.size>1000){const oldest=usedLocalAuthorizations.current.values().next().value;if(oldest)usedLocalAuthorizations.current.delete(oldest);}
+    queueTimelineDraftChange(next);
+    return {plan_hash:p.plan_hash,episode_id:p.draft.episode_id,source_revision:p.draft.source_revision,before_revision:p.draft.draft_revision,after_revision:String(next.version),applied_operations:p.plan.operations,asset_hash_checks:p.draft.assets.map(x=>({asset_id:x.asset_id,sha256:x.sha256,verified:true})),undo_reference:auth.undo_reference,timing:p.timing,quality_status:"EDITORIAL_REVIEW_REQUIRED",executor:"local-studio",owner_approved:false,save_status:"QUEUED"};
   }
 
   function reviewedLocalProposal(proposal:LocalProposal) {
@@ -1892,6 +1910,7 @@ export default function App() {
           onChoose:studio.chooseLocalEpisodeFolder?async()=>{if(recordingService.hasActiveCapture())throw new Error("Finish recording first.");const target=await studio.chooseLocalEpisodeFolder?.();if(target){setEpisodes(await studio.listEpisodes());await openEpisode(target,"ai-assistant");}}:undefined,
           onApply:request=>{if(recordingService.hasActiveCapture()||reviewMediaLoading||!reviewMedia||activeEpisodeRef.current?.id!==request.episodeId)throw new Error("Finish recording or loading the current episode first.");queueTimelineDraftChange(applyLocalAiEdit(timelineDraft,request,reviewMedia));},
           onApplyProposal:proposal=>queueTimelineDraftChange(reviewedLocalProposal(proposal)),onPreviewProposal:studio.renderTrackTreatmentPreview?previewLocalProposal:undefined,
+          saved:timelineSaveState==="saved",onApplyVerified:applyVerifiedLocalAuthorization,
           onTranscribe:reviewMode?undefined:transcribeActiveEpisodeLocally,onCancel:cancelActiveEpisodeTranscription,onVerify:verifyEpisodeOriginals,onReview:()=>setView("timeline-review")
         }} />}
         {view === "new-episode" && <NewEpisodeView title={title} guestName={guestName} description={description} setTitle={setTitle} setGuestName={setGuestName} setDescription={setDescription} createEpisode={createEpisode} onBack={() => setView("home")} onNext={() => setView("device-setup")} />}
@@ -2026,6 +2045,7 @@ export default function App() {
               onOpen:async id=>{if(id!==activeEpisode.id)throw new Error("Open another episode from the library first.");},
               onApply:request=>{if(recordingService.hasActiveCapture()||reviewMediaLoading||!reviewMedia||activeEpisodeRef.current?.id!==request.episodeId)throw new Error("Finish recording or loading the current episode first.");queueTimelineDraftChange(applyLocalAiEdit(timelineDraft,request,reviewMedia));},
               onApplyProposal:proposal=>queueTimelineDraftChange(reviewedLocalProposal(proposal)),onPreviewProposal:studio.renderTrackTreatmentPreview?previewLocalProposal:undefined,
+          saved:timelineSaveState==="saved",onApplyVerified:applyVerifiedLocalAuthorization,
           onTranscribe:reviewMode?undefined:transcribeActiveEpisodeLocally,onCancel:cancelActiveEpisodeTranscription,onVerify:verifyEpisodeOriginals,onReview:close
             }} />:undefined}
             onSaveDraft={() => void saveApprovedTimelineDraft()}
