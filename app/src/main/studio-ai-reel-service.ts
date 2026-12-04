@@ -89,8 +89,11 @@ export class StudioReelSession{
  }
  private async levels(bound:Bound,id:string,start:number,duration:number,folder:string,tools:MediaTools,signal:AbortSignal){
   const src=bound.sources.find(x=>x.id===id)!;const out=path.join(folder,id+".pcm");
-  await runFfmpeg(["-y","-v","error","-ss",sec(start+src.offsetMs),"-i",bound.files[id],"-t",sec(duration),"-map","0:a:0","-vn","-ac","1","-ar","8000","-f","s16le",out],tools,signal);
-  const bytes=await fs.readFile(out);if(bytes.length!==duration*16)throw Error("Microphone decoded sample count does not match its source clock.");
+  // Trim decoded PCM after downmix/resampling, not compressed AAC packet timestamps.
+  // Never pad a short source or truncate a mismatched byte buffer after the fact.
+  const expectedSamples=duration*8;
+  await runFfmpeg(["-y","-v","error","-ss",sec(start+src.offsetMs),"-i",bound.files[id],"-map","0:a:0","-vn","-af","aformat=channel_layouts=mono,aresample=8000,atrim=end_sample="+expectedSamples+",asetpts=N/SR/TB","-ac","1","-ar","8000","-f","s16le",out],tools,signal);
+  const bytes=await fs.readFile(out);if(bytes.length!==expectedSamples*2)throw Error("Microphone decoded sample count does not match its source clock: expected "+expectedSamples+", received "+bytes.length/2+".");
   const samples=new Int16Array(bytes.length/2);for(let i=0;i<samples.length;i++)samples[i]=bytes.readInt16LE(i*2);
   return rmsWindows(samples,duration);
  }
