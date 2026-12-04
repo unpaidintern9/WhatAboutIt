@@ -25,7 +25,8 @@ export type AiEpisodeAnalysis = {
   globalAnalysis: boolean;
   shortfallReason?: string;
 };
-export type AiPlan = { hash: string; steps: string[]; estimatedUsd?: number; missing: string[]; canApprove: boolean; summary:string; limitations:string[] };
+import {directionFacts} from "./studio-ai-v26-direction";
+export type AiPlan = { direction?:string[];hash: string; steps: string[]; estimatedUsd?: number; missing: string[]; canApprove: boolean; summary:string; limitations:string[] };
 export type AiExecution = { id: string; status: string; completed: number; total: number; clips: { id: string; status: string }[]; jobs: string[]; message: string };
 export type AiJob = { id: string; operation: string; status: string; text: string; intervals: { startTicks: number; endTicks: number; text: string; speaker: string }[]; mediaVerified: boolean; mediaKind?: "audio" | "video" };
 export type AiPreference = { category: string; summary: string };
@@ -43,7 +44,7 @@ export function parsePlan(turn: unknown, available: boolean, limit: number): AiP
   const estimatedUsd = money(p.estimated_usd) ? p.estimated_usd : undefined;
   const missing = Array.isArray(p.missing_inputs) ? p.missing_inputs.map(x => typeof x === "string" ? x : "Required input") : [];
   const limitations=Array.isArray(p.limitations)?p.limitations.filter((v):v is string=>typeof v==="string").slice(0,30):[];
-  return { hash, summary:string(p.summary),limitations,steps: actions.slice(0,100).map(a=>string(a.purpose)||string(a.tool_id)||"Proposed action"), estimatedUsd, missing, canApprove: available && limit > 0 && !!hash && estimatedUsd !== undefined && estimatedUsd <= limit && missing.length === 0 && actions.length <= 100 };
+  return { direction:directionFacts(p.effective_production??p.production),hash, summary:string(p.summary),limitations,steps: actions.slice(0,100).map(a=>string(a.purpose)||string(a.tool_id)||"Proposed action"), estimatedUsd, missing, canApprove: available && limit > 0 && !!hash && estimatedUsd !== undefined && estimatedUsd <= limit && missing.length === 0 && actions.length <= 100 };
 }
 export function coveredTicks(value: unknown, total: number) {
   const intervals = rows(value).flatMap(x=>ticks(x.start_ticks)&&ticks(x.end_ticks)&&x.end_ticks>x.start_ticks ? [[Math.min(total,x.start_ticks),Math.min(total,x.end_ticks)]] : []).sort((a,b)=>a[0]-b[0]);

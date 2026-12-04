@@ -48,6 +48,8 @@ export type StudioAiSnapshot = {
   upload?:AiUploadState;
   transcript?:CloudTranscriptState;
   editingContractReady?:boolean;
+  cameraDirectionAvailable?:boolean;
+  maxSourceSeconds?:number;
   localReview?:LocalPlanReview;
   localAuthorization?:LocalPlanAuthorization;
   checkpoints?:CheckpointPage;

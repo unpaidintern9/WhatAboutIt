@@ -5,6 +5,7 @@ import { mediaWorkStatus } from "./media-work-scheduler";
 import {StudioAiUpload} from "./studio-ai-upload";
 import {LocalStudio26Session} from "./studio-ai-local-v26";
 import {validEditingDescriptor,parseCheckpointPage} from "../shared/studio-ai-v26";
+import {cameraCapabilities} from "../shared/studio-ai-v26-direction";
 import type {ReviewMediaInventory} from "../shared/review-media";
 import type {CheckpointPage} from "../shared/studio-ai-v26-types";
 import {mapVerifiedPage,mergeVerifiedTranscript,type CloudTranscriptState} from "../shared/studio-ai-transcript";
@@ -75,13 +76,15 @@ class DesktopAi {
   private analysisSource?:Json;
   private transcript?:CloudTranscriptState;
   private editingContractReady=false;
+  private cameraDirectionAvailable=false;
+  private maxSourceSeconds=90;
   private checkpoints?:CheckpointPage;
   private checkpointCursors=new Set<string>();
   private local26:LocalStudio26Session;
   constructor(contents:WebContents){this.local26=new LocalStudio26Session(contents,()=>reviewInventories.get(contents.id),this.lifetime.signal);}
   private async localOwner(){const account=await this.request("/auth/me");if(!hexId(account.project_id)||account.project_id!==this.account.project_id)throw new Error("Current authenticated owner project changed.");return account.project_id;}
   snapshot(): StudioAiSnapshot {
-    return { signedIn: this.signedIn, available: this.available, messages: [...this.messages], conversationId: this.conversation, recent: [...this.recent], pending: !!this.pending, notice: this.notice, plan: this.plan, accountScope: hexId(this.account.project_id) ? this.account.project_id : undefined, episodes: this.episodes, nextCursor: this.nextCursor, analysis: this.analysis, execution: this.execution, job: this.job, preferences: this.preferences, approvalPending: !!this.approval && !this.execution, executionRef: this.approval?.id, chats:this.chats,chatsCursor:this.chatsCursor,history:this.history,historyCursor:this.historyCursor,restoredEpisodeId:this.restoredEpisodeId,memory:this.memory,memorySources:this.memorySources,resultRefs:this.resultRefs,maxApprovalUsd:this.limit,error:this.error,retryAfterMs:this.retryAfterMs,editorial:this.editorial,quality:this.quality,continuationReady:!!this.continuation,playback:this.playback&&this.playback.expiresAt>Date.now()?this.playback:undefined,knowledge:this.knowledge,knowledgeMatches:this.matches,knowledgeText:this.knowledgeText,capabilities:this.capabilities,selectedResult:this.selectedResult,upload:this.uploadClient.snapshot(),transcript:this.transcript,editingContractReady:this.editingContractReady,checkpoints:this.checkpoints,...this.local26.snapshot() };
+    return { signedIn: this.signedIn, available: this.available, messages: [...this.messages], conversationId: this.conversation, recent: [...this.recent], pending: !!this.pending, notice: this.notice, plan: this.plan, accountScope: hexId(this.account.project_id) ? this.account.project_id : undefined, episodes: this.episodes, nextCursor: this.nextCursor, analysis: this.analysis, execution: this.execution, job: this.job, preferences: this.preferences, approvalPending: !!this.approval && !this.execution, executionRef: this.approval?.id, chats:this.chats,chatsCursor:this.chatsCursor,history:this.history,historyCursor:this.historyCursor,restoredEpisodeId:this.restoredEpisodeId,memory:this.memory,memorySources:this.memorySources,resultRefs:this.resultRefs,maxApprovalUsd:this.limit,error:this.error,retryAfterMs:this.retryAfterMs,editorial:this.editorial,quality:this.quality,continuationReady:!!this.continuation,playback:this.playback&&this.playback.expiresAt>Date.now()?this.playback:undefined,knowledge:this.knowledge,knowledgeMatches:this.matches,knowledgeText:this.knowledgeText,capabilities:this.capabilities,selectedResult:this.selectedResult,upload:this.uploadClient.snapshot(),transcript:this.transcript,editingContractReady:this.editingContractReady,cameraDirectionAvailable:this.cameraDirectionAvailable,maxSourceSeconds:this.maxSourceSeconds,checkpoints:this.checkpoints,...this.local26.snapshot() };
   }
   private async call(path: string, body?: Json, auth = true): Promise<Json> {
     if (this.disposed) throw new Error("Studio window closed.");
@@ -118,7 +121,7 @@ class DesktopAi {
     return this.call(path, body);
   }
   private resetConversation() { this.messages = []; this.conversation = undefined; this.previous = undefined; this.pending = undefined; this.plan = undefined; this.planSource = undefined; this.approval = undefined; this.execution = undefined; this.job = undefined; this.history=[];this.historyCursor=undefined;this.restoredEpisodeId=undefined;this.memorySources=[];this.resultRefs=[];this.editorial=undefined;this.quality=undefined;this.continuation=undefined;this.playback=undefined;this.followedContinuations.clear();this.selectedResult=undefined;this.planUpload=undefined;this.planResult=undefined;this.jobPin=undefined; }
-  private clearAccount() { this.account = {}; this.limit = 0; this.episodes = undefined; this.nextCursor = undefined; this.analysis = undefined; this.preferences = undefined; this.chats=undefined;this.chatsCursor=undefined;this.chatQuery="";this.chatArchived=false;this.memory=undefined;this.knowledge=undefined;this.matches=undefined;this.knowledgeText=undefined;this.capabilities=[];this.uploadClient.clear();this.analysisSource=undefined;this.transcript=undefined;this.local26.clear();this.editingContractReady=false;this.checkpoints=undefined;this.checkpointCursors.clear(); }
+  private clearAccount() { this.account = {}; this.limit = 0; this.episodes = undefined; this.nextCursor = undefined; this.analysis = undefined; this.preferences = undefined; this.chats=undefined;this.chatsCursor=undefined;this.chatQuery="";this.chatArchived=false;this.memory=undefined;this.knowledge=undefined;this.matches=undefined;this.knowledgeText=undefined;this.capabilities=[];this.uploadClient.clear();this.analysisSource=undefined;this.transcript=undefined;this.local26.clear();this.editingContractReady=false;this.cameraDirectionAvailable=false;this.maxSourceSeconds=90;this.checkpoints=undefined;this.checkpointCursors.clear(); }
   private assertIdle() { if (this.pending || (this.execution && !terminalExecution(this.execution.status)) || (this.approval && !this.execution)) throw new Error("Check the pending request or production run before continuing."); }
   private async readChats(query:string,archived:boolean,cursor?:string) {
     const page=parseChatList(await this.request("/v1/conversations?"+new URLSearchParams({q:query,cursor:cursor??"",archived:String(archived),limit:"20"})));
@@ -158,6 +161,7 @@ class DesktopAi {
   private async refreshPolicy() {
     const caps=await this.request("/v1/capabilities");
     this.available=caps.processing_window_open===true;
+    const direction=cameraCapabilities(caps);this.cameraDirectionAvailable=direction.supported;this.maxSourceSeconds=direction.maxSourceSeconds;
     this.capabilities=Object.entries(obj(caps.production_presets)).filter(([,v])=>typeof obj(v).label==="string").map(([,v])=>str(obj(v).label)).slice(0,20);
     this.limit = approvalLimit(this.account, await this.request("/v1/operating-policy"));
   }
@@ -435,7 +439,7 @@ class DesktopAi {
         case "checkpoints": {
           if(!jobId(command.jobId)||this.job?.id!==command.jobId)throw new Error("Select an authorized job.");
           const cursor=command.cursor;
-          if(cursor!==undefined&&(typeof cursor!=="string"||!cursor||cursor.length>512||this.checkpoints?.id!==command.jobId||this.checkpoints.next_cursor!==cursor||this.checkpointCursors.has(cursor)))throw new Error("Invalid checkpoint continuation.");
+          if(cursor!==undefined&&(typeof cursor!=="string"||!cursor||cursor.length>2048||this.checkpoints?.id!==command.jobId||this.checkpoints.next_cursor!==cursor||this.checkpointCursors.has(cursor)))throw new Error("Invalid checkpoint continuation.");
           const q=new URLSearchParams({limit:"16",...(cursor?{cursor}:{})});
           const page=parseCheckpointPage(command.jobId,await this.request("/v1/jobs/"+command.jobId+"/checkpoints?"+q));
           if(!cursor){this.checkpointCursors.clear();this.checkpoints=undefined;}
