@@ -210,7 +210,7 @@ class DesktopAi {
   async run(command: StudioAiCommand): Promise<StudioAiSnapshot> {
     if (command.type === "status") return this.snapshot();
     if(command.type==="reel-cancel"){this.reel.cancel();return this.snapshot();}
-    if (this.busy) return this.snapshot();
+    if (this.busy) return {...this.snapshot(),error:"Studio AI is handling another request. Retry after it completes; nothing new was started."};
     this.busy = true;
     this.error=undefined;
     try {
@@ -428,7 +428,6 @@ class DesktopAi {
           this.notice="Shared editing contract loaded. Local operations require independent approval.";break;
         }
         case "local-plan-prepare": {
-          this.assertIdle();
           if(typeof command.allowQuantization!=="boolean"||!validStudioEpisode(command.episodeId))throw new Error("Invalid local editing request.");
           const owner=await this.localOwner();
           this.editingContractReady=validEditingDescriptor(await this.request("/v1/studio/editing-contract"));
@@ -437,7 +436,7 @@ class DesktopAi {
           this.notice="Exact local proposal ready. No changes made.";break;
         }
         case "local-plan-approve": {
-          this.assertIdle();const owner=await this.localOwner();
+          const owner=await this.localOwner();
           if(!digest(command.hash)||!jobId(command.id))throw new Error("Invalid plan approval reference.");
           await this.local26.approve(command.id,command.hash,owner);
           // Reconfirm owner session before returning a local apply handoff.
@@ -448,8 +447,8 @@ class DesktopAi {
           const owner=await this.localOwner();if(!digest(command.hash))throw new Error("Invalid local receipt reference.");await this.local26.confirmSaved(command.hash,owner);this.notice="Exact approved draft verified in existing local save. Creative and media acceptance remain separate.";break;
         }
         case "local-plan-clear": {this.local26.clear();break;}
-        case "reel-prepare": {this.assertIdle();const owner=await this.localOwner();await this.reel.prepare(command.request,owner);this.notice="Review the exact source-bound portrait reel plan. No video rendered.";break;}
-        case "reel-render": {this.assertIdle();const owner=await this.localOwner();if(!jobId(command.id)||!digest(command.hash))throw Error("Invalid reel approval.");await this.reel.render(command.id,command.hash,owner);this.notice="Portrait reel rendered and technically verified. Review speaker framing and lip sync before sharing.";break;}
+        case "reel-prepare": {const owner=await this.localOwner();await this.reel.prepare(command.request,owner);this.notice="Review the exact source-bound portrait reel plan. No video rendered.";break;}
+        case "reel-render": {const owner=await this.localOwner();if(!jobId(command.id)||!digest(command.hash))throw Error("Invalid reel approval.");await this.reel.render(command.id,command.hash,owner);this.notice="Portrait reel rendered and technically verified. Review speaker framing and lip sync before sharing.";break;}
         case "reel-open": {const owner=await this.localOwner();if(!jobId(command.id))throw Error("Invalid reel reference.");await this.reel.open(command.id,owner);break;}
         case "checkpoints": {
           if(!jobId(command.jobId)||this.job?.id!==command.jobId)throw new Error("Select an authorized job.");

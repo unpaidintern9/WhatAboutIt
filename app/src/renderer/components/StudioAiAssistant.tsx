@@ -31,7 +31,7 @@ function MemoryForm({memory,busy,act}:{memory:AiMemorySettings;busy:boolean;act:
 }
 export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Props){
   const [state,setState]=useState<StudioAiSnapshot>();
-  const [localMode,setLocalMode]=useState(false);
+  const [localMode,setLocalMode]=useState(!!localTools?.episode);
   const [direction,setDirection]=useState<DirectionIntent>({});
   const [indexable,setIndexable]=useState(true);
   const [resultId,setResultId]=useState<string>();
@@ -87,7 +87,7 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
     finally{running.current=false;if(mounted.current)setBusy(false);}
   }
   useEffect(()=>{
-    if(!invoke||!state?.signedIn||!waiting||!monitoring||busy)return;
+    if(!invoke||!state?.signedIn||!waiting||!monitoring||busy||localMode)return;
     const delay=state.retryAfterMs??(state.pending?2000:5000);
     const timer=window.setTimeout(()=>{
       if(running.current)return;
@@ -99,7 +99,7 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
       }).catch(()=>{if(mounted.current){setError("Connection interrupted. Check status to resume monitoring.");setMonitoring(false);}}).finally(()=>{running.current=false;});
     },delay);
     return()=>window.clearTimeout(timer);
-  },[invoke,state,waiting,monitoring,busy]);
+  },[invoke,state,waiting,monitoring,busy,localMode]);
   const dispatch:Action=command=>{void act(command);};
   function toggle(next:Panel){
     setPanel(p=>p===next?undefined:next);
@@ -111,7 +111,7 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
   }
   function stageLocalPrompt(text:string){
     if(locked||!state?.signedIn)return;
-    void(async()=>{if(state.conversationId){if(!window.confirm("Start a separate chat for the selected local text?"))return;const v=await act({type:"new"});if(!v||v.error)return;}setCloudEpisode(undefined);setUseEpisode(false);setMessage(text);setPanel(undefined);composer.current?.focus();})();
+    void(async()=>{if(state.conversationId){if(!window.confirm("Start a separate chat for the selected local text?"))return;const v=await act({type:"new"});if(!v||v.error)return;}setCloudEpisode(undefined);setUseEpisode(false);setMessage(text);setLocalMode(false);setPanel(undefined);composer.current?.focus();})();
   }
   function ask(text:string){setUploadId(undefined);setResultId(undefined);setMessage(text);if(selectedEpisode)setUseEpisode(true);setPanel(undefined);setLocalMode(false);composer.current?.focus();}
   function selectResult(id:string){if(locked)return;setUploadId(undefined);if(message.trim()&&!window.confirm("Replace the unsent message?"))return;setResultId(id);setUseEpisode(false);setMessage("Make another version of this edit: ");setPanel(undefined);setLocalMode(false);composer.current?.focus();}
@@ -127,8 +127,8 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
     <div className="studio-ai-shortcuts" aria-label="Assistant tools">
       {state?.signedIn&&<button type="button" aria-expanded={panel==="upload"} onClick={()=>toggle("upload")}>Attach</button>}
       {state?.signedIn&&!embedded&&<><button type="button" aria-expanded={panel==="history"} onClick={()=>toggle("history")}>Chats</button><button type="button" aria-expanded={panel==="episodes"} onClick={()=>toggle("episodes")}>Cloud episodes</button><button type="button" aria-expanded={panel==="content"} onClick={()=>toggle("content")}>Results</button></>}
-      {localTools&&<><button type="button" aria-pressed={localMode} onClick={()=>{setLocalMode(x=>!x);setPanel(undefined);}}>{localMode?"Back to cloud chat":"Local edit"}</button><button type="button" aria-expanded={panel==="local"} onClick={()=>toggle("local")}>Local files</button></>}
-      {state?.signedIn&&<span className="studio-ai-source">{useEpisode&&selectedEpisode?selectedEpisode.title:state.restoredEpisodeId?"Saved episode context":"General chat"}</span>}
+      {localTools&&<><button type="button" aria-pressed={localMode} onClick={()=>{setLocalMode(x=>!x);setPanel(undefined);}}>{localMode?"Cloud chat / sign in":"Edit this episode"}</button><button type="button" aria-expanded={panel==="local"} onClick={()=>toggle("local")}>Local files</button></>}
+      {localMode&&localTools?.episode&&<span className="studio-ai-source">{localTools.episode.title} · Local</span>}{!localMode&&state?.signedIn&&<span className="studio-ai-source">{useEpisode&&selectedEpisode?selectedEpisode.title:state.restoredEpisodeId?"Saved episode context":"General chat"}</span>}
     </div>
     {!localMode&&differentEpisode&&<div className="studio-ai-status" role="status">The current chat belongs to another episode. Start a new chat to use this episode.</div>}
     {panel==="upload"&&state?.signedIn&&<StudioAiUploadPanel state={state} busy={locked} act={dispatch} attach={id=>{setUploadId(id);setResultId(undefined);setUseEpisode(false);setLocalMode(false);setPanel(undefined);setMessage("Work with this uploaded audio: ");}}/>}
@@ -170,7 +170,7 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
       {state.preferences?.map((p,i)=><p key={i}><strong>{p.category}</strong> · {p.summary}</p>)}
       </>:<p className="studio-ai-subtle">Sign in to manage cloud memory and saved conversations. Local editing does not require AI access.</p>}
     </section>}
-    {localMode&&localTools?<StudioAiLocalChat tools={localTools} invoke={act} directInvoke={invoke} signedIn={!!state?.signedIn}/>:!invoke||!state?.signedIn?<div className="studio-ai-signin">
+    {localMode&&localTools?<StudioAiLocalChat key={localTools.episode?.id??"none"} tools={localTools} invoke={act} directInvoke={invoke} signedIn={!!state?.signedIn} onCloudChat={()=>{setLocalMode(false);setPanel(undefined);}}/>:!invoke||!state?.signedIn?<div className="studio-ai-signin">
       <h3>What are we creating today?</h3>
       <p>Use local recordings without an AI connection, or connect to your private assistant.</p>
       {invoke&&<form className="studio-ai-inline" onSubmit={e=>{e.preventDefault();const value=code;setCode("");dispatch({type:"login",code:value});}}><input type="password" aria-label="Private access code" autoComplete="off" value={code} maxLength={256} onChange={e=>setCode(e.target.value)} required placeholder="Private access code"/><button className="studio-ai-primary" disabled={busy||!code.trim()}>Connect</button></form>}

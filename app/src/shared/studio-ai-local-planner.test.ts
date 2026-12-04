@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {createTimelineDraft,undoTimelineEdit} from "./timeline";
+import {createTimelineDraft,undoTimelineEdit,getTimelineKeepRanges,setTimelineRange} from "./timeline";
 import type {ReviewMediaInventory} from "./review-media";
 import {planLocalRequest,applyLocalProposal} from "./studio-ai-local-planner";
 import {parseVerifiedLocalRequest} from "./studio-ai-v26-request";
@@ -30,5 +30,38 @@ describe("verified multi-operation local requests",()=>{
   expect(()=>parseVerifiedLocalRequest("cut 1 to 2; delete all originals",draft,media)).toThrow();
   expect(()=>parseVerifiedLocalRequest('remove "Exact words',draft,media)).toThrow();
   expect(()=>parseVerifiedLocalRequest("cut 1 to 2",draft,{...media,episodeId:"other"})).toThrow();
+ });
+});
+
+describe("Sprint 29 actual local timeline editing",()=>{
+ it("cuts the reviewed selection without cloud login, retains original and supports undo",()=>{
+  const selected=setTimelineRange(draft,3000,5000,"program");
+  const proposal=planLocalRequest("remove that part",selected,media).proposal!;
+  expect(proposal.actions[0]).toMatchObject({kind:"range-cut",startMs:3000,endMs:5000});
+  const next=applyLocalProposal(selected,media,proposal);
+  expect(getTimelineKeepRanges(next)).toEqual([{startMs:0,endMs:3000},{startMs:5000,endMs:30000}]);
+  expect(next.version).toBe(selected.version+1);
+  expect(undoTimelineEdit(next).editLog).toEqual(selected.editLog);
+  expect(selected.editLog).toEqual([]);
+ });
+ it("sets actual volume instead of noise reduction and supports grouped edits",()=>{
+  const proposal=planLocalRequest("turn down the guest mic and cut 3 to 5",draft,media).proposal!;
+  expect(proposal.actions.map(a=>a.kind)).toEqual(["gain","range-cut"]);
+  const next=applyLocalProposal(draft,media,proposal);
+  const t=next.tracks.find(t=>t.sourceAssetId==="guest-mic");
+  expect(t?.volume).toBe(90);expect(t?.noiseReduction).toBe(0);
+  expect(getTimelineKeepRanges(next)).toEqual([{startMs:0,endMs:3000},{startMs:5000,endMs:30000}]);
+  expect(undoTimelineEdit(next).tracks).toEqual(draft.tracks);
+ });
+ it("does not fabricate selection, erase whole program or accept stale drafts",()=>{
+  expect(planLocalRequest("remove that part",draft,media).proposal).toBeUndefined();
+  expect(planLocalRequest("cut 0 to 30",draft,media).proposal).toBeUndefined();
+  expect(planLocalRequest("cut 1 to 2; delete all originals",draft,media).proposal).toBeUndefined();
+  const proposal=planLocalRequest("cut 3 to 5",draft,media).proposal!;
+  expect(()=>applyLocalProposal({...draft,version:draft.version+1},media,proposal)).toThrow();
+ });
+ it("preserves quoted caption text with command-like words",()=>{
+  const d={...draft,captions:[{id:"quote",startMs:1000,endMs:2000,text:"yes; and cut that"}]};
+  expect(planLocalRequest('remove "yes; and cut that"; set guest mic volume to 80%',d,media).proposal?.actions.map(a=>a.kind)).toEqual(["cut","gain"]);
  });
 });

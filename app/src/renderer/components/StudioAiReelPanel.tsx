@@ -7,18 +7,20 @@ import type {LocalToolsProps} from "./StudioAiLocalTools";
 type Invoke=(command:StudioAiCommand)=>Promise<StudioAiSnapshot|undefined>;
 const fmt=(n:number)=>(n/1000).toFixed(1);
 const layoutLabel={stack:"Stacked portrait","speaker-a":"Camera A","speaker-b":"Camera B",wide:"Wide camera"};
-export function StudioAiReelPanel({tools,invoke,directInvoke,signedIn}:{tools:LocalToolsProps;invoke?:Invoke;directInvoke?:Invoke;signedIn:boolean}){
+export function StudioAiReelPanel({tools,invoke,directInvoke,signedIn,initialRequest=""}:{tools:LocalToolsProps;invoke?:Invoke;directInvoke?:Invoke;signedIn:boolean;initialRequest?:string}){
  const d=tools.draft,m=tools.media;
  const [start,setStart]=useState("0"),[end,setEnd]=useState("15"),[cameraA,setCameraA]=useState(""),[cameraB,setCameraB]=useState(""),[micA,setMicA]=useState(""),[micB,setMicB]=useState(""),[wide,setWide]=useState(""),[mode,setMode]=useState<ReelMode>("auto"),[confirmed,setConfirmed]=useState(false),[captions,setCaptions]=useState(true);
  const [plan,setPlan]=useState<ReelPlan>(),[receipt,setReceipt]=useState<ReelReceipt>(),[notice,setNotice]=useState(""),[busy,setBusy]=useState(false),[progress,setProgress]=useState<StudioAiSnapshot["reelProgress"]>();
  const [query,setQuery]=useState(""),[history,setHistory]=useState<ReelReceipt[]>([]);
+ const requestedSeconds=Number(/\b(\d{1,3})(?:\s*[-–]?\s*)(?:seconds?|secs?|s)\b/i.exec(initialRequest)?.[1]??15);
+ const requestedDuration=Number.isSafeInteger(requestedSeconds)&&requestedSeconds>=2&&requestedSeconds<=120?requestedSeconds:15;
  const live=useRef(true),working=useRef(false),epoch=useRef(0),expected=useRef("");
  const ready=!!invoke&&signedIn&&!!d?.episodeId&&d.episodeId===tools.episode?.id&&m?.episodeId===d.episodeId&&!tools.disabled&&!tools.loading&&tools.saved===true&&!d.hasUnsavedChanges;
  const candidates=useMemo(()=>ready&&d?reelCaptionCandidates(d.captions,d.durationMs,query):[],[ready,d,query]);
  const cameras=(m?.cameras??[]).filter(a=>a.status==="ready"&&d?.tracks.some(t=>t.sourceAssetId===a.id&&t.includedInProgram));
  const mics=(m?.audio??[]).filter(a=>a.status==="ready"&&a.audioSignal!=="silent"&&d?.tracks.some(t=>t.sourceAssetId===a.id&&t.includedInProgram&&!t.muted));
  useEffect(()=>{live.current=true;return()=>{live.current=false;epoch.current++;if(working.current&&directInvoke)void directInvoke({type:"reel-cancel"}).catch(()=>undefined);};},[directInvoke]);
- useEffect(()=>{epoch.current++;setPlan(undefined);setReceipt(undefined);setNotice("");setConfirmed(false);setCameraA("");setCameraB("");setMicA("");setMicB("");setWide("");setQuery("");setHistory([]);setMode("auto");setCaptions(true);setStart("0");setEnd(String(Math.min(15,Math.floor((d?.durationMs??15000)/100)/10)));},[tools.episode?.id]);
+ useEffect(()=>{epoch.current++;setPlan(undefined);setReceipt(undefined);setNotice("");setConfirmed(false);setCameraA("");setCameraB("");setMicA("");setMicB("");setWide("");setQuery("");setHistory([]);setMode("auto");setCaptions(true);setStart("0");setEnd(String(Math.min(requestedDuration,Math.floor((d?.durationMs??requestedDuration*1000)/100)/10)));},[tools.episode?.id]);
  useEffect(()=>{
   if(!signedIn||!directInvoke){setHistory([]);setReceipt(undefined);return;}
   const g=epoch.current,episodeId=tools.episode?.id;
@@ -49,13 +51,15 @@ export function StudioAiReelPanel({tools,invoke,directInvoke,signedIn}:{tools:Lo
  const canPrepare=ready&&confirmed&&!!cameraA&&!!cameraB&&cameraA!==cameraB&&!!micA&&!!micB&&micA!==micB&&(!wide||wide!==cameraA&&wide!==cameraB)&&(mode!=="wide"||!!wide)&&!busy;
  return <section className="studio-ai-local-chat studio-ai-reels" aria-label="AI portrait reels">
  <p className="studio-ai-subtle">Create a separate 9:16 reel from completed local recordings. The episode draft and full-episode export stay untouched.</p>
+ {initialRequest&&<p role="status">Request: {initialRequest}. Choose a reviewed source range and confirm camera/microphone pairings. This local workflow does not yet judge humor, automatically center faces, or create batches.</p>}
  {!signedIn&&<p>Sign in to your private AI workspace to use verified reel production.</p>}
- {!ready&&signedIn&&<p>Open Review and save the current episode first. Only native local originals are supported.</p>}
+ {!ready&&signedIn&&<p role="status">{tools.disabled?"Finish recording first.":tools.loading?"Loading current local sources.":tools.saveFailed?"Save failed. Retry Save in Review.":!tools.saved||d?.hasUnsavedChanges?"Save the current draft in Review before preparing a reel.":"Open a completed local episode in Review. Only native local originals are supported."}</p>}
  <form className="studio-ai-memory-form" onSubmit={e=>{e.preventDefault();prepare();}}>
  <div className="studio-ai-reel-range"><label>Start (seconds)<input type="number" min="0" step="0.1" value={start} disabled={busy} onChange={e=>change(()=>setStart(e.target.value))}/></label><label>End (seconds)<input type="number" min="0" step="0.1" value={end} disabled={busy} onChange={e=>change(()=>setEnd(e.target.value))}/></label></div>
  <button type="button" onClick={useSelection} disabled={busy||!ready}>Use selected timeline range</button>
  <label>Find a reel moment in saved captions<input type="search" maxLength={160} value={query} disabled={busy||!ready} onChange={e=>setQuery(e.target.value)} placeholder="Enter a phrase or subject mentioned"/></label>
  {query.trim()&&ready&&<div><small>Exact caption matches only. Review context and creative quality; short or overlapping cues are not padded.</small>{!candidates.length&&<p>No distinct matching caption ranges of 2–120 seconds.</p>}{candidates.map(c=><div className="studio-ai-highlight" key={c.startMs+":"+c.endMs}><p>{fmt(c.startMs)}–{fmt(c.endMs)}s · {c.text}</p><button type="button" disabled={busy} onClick={()=>change(()=>{setStart(fmt(c.startMs));setEnd(fmt(c.endMs));})}>Use this range</button></div>)}</div>}
+ <button type="button" disabled={busy||!ready} onClick={()=>{const pairs=cameras.flatMap(c=>{const matches=mics.filter(a=>a.id===c.pairedAudioId);return matches.length===1?[{camera:c.id,mic:matches[0].id}]:[];});if(pairs.length!==2||pairs[0].mic===pairs[1].mic){setNotice("No unique recorded camera/microphone pairing was found. Select the pairs manually.");return;}change(()=>{setCameraA(pairs[0].camera);setMicA(pairs[0].mic);setCameraB(pairs[1].camera);setMicB(pairs[1].mic);setConfirmed(false);});setNotice("Suggested from recorded pair metadata. Verify the pairings and sync before preparing.");}}>Suggest recorded pairings</button>
  <label>Speaker A camera<select value={cameraA} disabled={busy} onChange={e=>change(()=>{setCameraA(e.target.value);setConfirmed(false);})}><option value="">Select camera</option>{cameras.map(a=><option key={a.id} value={a.id}>{a.label}</option>)}</select></label>
  <label>Speaker A microphone<select value={micA} disabled={busy} onChange={e=>change(()=>{setMicA(e.target.value);setConfirmed(false);})}><option value="">Select microphone</option>{mics.map(a=><option key={a.id} value={a.id}>{a.label}</option>)}</select></label>
  <label>Speaker B camera<select value={cameraB} disabled={busy} onChange={e=>change(()=>{setCameraB(e.target.value);setConfirmed(false);})}><option value="">Select camera</option>{cameras.map(a=><option key={a.id} value={a.id}>{a.label}</option>)}</select></label>

@@ -1,10 +1,12 @@
 /** Explicit local editing grammar. No model inference, network, arbitrary filesystem paths or automatic writes. */
 import type { TimelineDraft,TimelineCaptionCue } from "./timeline";
 import type { ReviewMediaInventory } from "./review-media";
-import {commitTimelineDraftChange,updateTimelineCaption} from "./timeline";
+import {commitTimelineDraftChange,updateTimelineCaption,getTimelineKeepRanges,applyTimelineEdit,setTimelineRange,updateTimelineTrackMix} from "./timeline";
 import {applyLocalAiEdit,type LocalAiEdit} from "./studio-ai-local-edit";
 type CaptionTextEdit={kind:"caption-text";episodeId:string;draftVersion:number;cue:TimelineCaptionCue;text:string};
-export type LocalAction=LocalAiEdit|CaptionTextEdit;
+type RangeCut={kind:"range-cut";episodeId:string;draftVersion:number;startMs:number;endMs:number};
+type GainEdit={kind:"gain";episodeId:string;draftVersion:number;trackId:string;assetId:string;sourceVersion:string;amount:number};
+export type LocalAction=LocalAiEdit|CaptionTextEdit|RangeCut|GainEdit;
 export type LocalProposal={episodeId:string;draftVersion:number;actions:LocalAction[];labels:string[];request:string;sourceIdentity:string};
 export type LocalAnswer={message:string;proposal?:LocalProposal};
 const normal=(s:string)=>s.toLowerCase().replace(/\bone\b/g,"1").replace(/\btwo\b/g,"2").replace(/\bthree\b/g,"3").replace(/[^a-z0-9]+/g," ").trim();
@@ -17,13 +19,33 @@ function resolveTrack(draft:TimelineDraft,media:ReviewMediaInventory,name:string
  const found=draft.tracks.flatMap(track=>{
   if(kind==="audio"?track.kind!=="microphone":track.kind!=="camera"&&track.kind!=="program")return [];
   const asset=assets(media).find(a=>a.id===track.sourceAssetId);
-  if(!asset||asset.status!=="ready"||!asset.sourceVersion)return [];
+  if(!asset||asset.status!=="ready"||!asset.sourceVersion||!track.includedInProgram)return [];
   const names=[normal(track.label),normal(track.id),normal(asset.label),normal(asset.id)].map(n=>n.replace(/ microphone$/," mic"));
   return names.includes(target)||target==="guest mic"&&asset.id==="guest-mic"||target==="morgan mic"&&asset.id==="morgan-mic"?[{track,asset}]:[];
  });
  return found.length===1?found[0]:undefined;
 }
 const sourceTime=(v:string)=>{const s=v.split(":").map(Number);if(s.some(x=>!Number.isFinite(x)||x<0)||s.length>3||s.length>1&&s.slice(1).some(x=>x>=60))return NaN;return Math.round(s.reduce((n,x)=>n*60+x,0)*1000);};
+/** Preserve literal quoted captions when separating bounded requests. */
+function splitLocalClauses(text:string){
+ const out:string[]=[];let start=0,close="";
+ for(let i=0;i<text.length;i++){
+  const c=text[i];
+  if(close){if(c===close)close="";continue;}
+  if(c==='"'||c==="“"){close=c==="“"?"”":'"';continue;}
+  const sep=c===";"||c==="\n"?c:/^\s+and\s+(?=(?:brighten|darken|clean|reduce|switch|cut|remove|change|turn|set)\b)/i.exec(text.slice(i))?.[0];
+  if(sep){out.push(text.slice(start,i).trim());i+=sep.length-1;start=i+1;}
+ }
+ out.push(text.slice(start).trim());return close?[]:out;
+}
+function validateRange(draft:TimelineDraft,startMs:number,endMs:number){
+ if(![startMs,endMs].every(Number.isSafeInteger)||startMs<0||endMs<=startMs||endMs>draft.durationMs)throw Error("Select a valid source range in the current episode.");
+ const ranges=getTimelineKeepRanges(draft);
+ let cursor=startMs;
+ for(const r of ranges){if(r.endMs<=cursor)continue;if(r.startMs>cursor)break;cursor=Math.max(cursor,r.endMs);if(cursor>=endMs)break;}
+ if(cursor<endMs)throw Error("The selected range overlaps a previous cut.");
+ if(ranges.reduce((sum,r)=>sum+r.endMs-r.startMs,0)<=endMs-startMs)throw Error("This would remove the entire remaining episode.");
+}
 export function planLocalRequest(request:string,draft:TimelineDraft,media:ReviewMediaInventory):LocalAnswer{
  if(!draft.episodeId||media.episodeId!==draft.episodeId||!draft.nonDestructive||!media.hasPlayableProgram||draft.durationMs<=0)return error("Open a completed local episode and wait for its Review workspace to load.");
  const text=request.trim().replace(/^(please\s+|can you\s+|could you\s+)/i,"").replace(/[?.!]+$/,"").trim();
@@ -35,11 +57,20 @@ export function planLocalRequest(request:string,draft:TimelineDraft,media:Review
   return error(found.length?found.length+" matching caption(s). "+found.slice(0,12).map(c=>"\n"+clock(c.startMs)+"–"+clock(c.endMs)+": "+c.text).join(""):"No exact caption match. Try another phrase or transcribe locally.");
  }
  const actions:LocalAction[]=[],labels:string[]=[];
- const clauses=text.split(/\s+and\s+(?=(?:brighten|darken|clean|reduce|switch|cut|remove|change)\b)/i);
- if(clauses.length>5)return error("Review up to five local edits at a time.");
+ const clauses=splitLocalClauses(text);
+ if(!clauses.length||clauses.length>5||clauses.some(x=>!x))return error("Review one to five complete edits; quote exact captions.");
  const common={episodeId:draft.episodeId,draftVersion:draft.version};
  const used=new Set<string>();
  for(const clause of clauses){
+  const selected=/^(?:cut|remove|delete) (?:that (?:part|section)|(?:the )?selected (?:part|section|range)|(?:the )?selection)$/i.test(clause);
+  const interval=/^(?:cut|remove|delete)(?: from)? (\d+(?::\d+){0,2}(?:\.\d+)?) (?:to|through) (\d+(?::\d+){0,2}(?:\.\d+)?)$/i.exec(clause);
+  if(selected||interval){
+   const startMs=interval?sourceTime(interval[1]):draft.selection?.timestampMs;
+   const endMs=interval?sourceTime(interval[2]):draft.selection?.endTimestampMs;
+   if(startMs===undefined||endMs===undefined)return error("Select the start and end of the part you want to remove in Review, then ask again.");
+   try{validateRange(draft,startMs,endMs);}catch(e){return error(e instanceof Error?e.message:"Invalid range.");}
+   actions.push({...common,kind:"range-cut",startMs,endMs});labels.push("Cut "+(startMs/1000).toFixed(3)+"–"+(endMs/1000).toFixed(3)+"s from the program (originals stay unchanged).");continue;
+  }
   const caption=/^(?:cut|remove)(?: the caption)?\s+["“]([^"”]+)["”]$/i.exec(clause);
   const rewrite=/^change caption\s+["“]([^"”]+)["”]\s+to\s+["“]([^"”]+)["”]$/i.exec(clause);
   if(caption||rewrite){
@@ -53,14 +84,21 @@ export function planLocalRequest(request:string,draft:TimelineDraft,media:Review
   const camera=/^switch(?: camera)? to (.+?) at (\d+(?::\d+){0,2}(?:\.\d+)?)\s*(?:seconds?|s)?$/i.exec(clause);
   const brightness=/^(brighten|darken)\s+(.+?)(?:\s+(?:by\s+)?(\d+(?:\.\d+)?)(?:\s*%)?|\s+(a little|slightly))?$/i.exec(clause);
   const noise=/^(?:clean(?: up)?\s+(.+?)|reduce (?:background )?noise (?:on|from|in)\s+(.+?))(?:\s+(?:to|by)\s+(\d+(?:\.\d+)?)(?:\s*%)?)?$/i.exec(clause);
-  const match=camera??brightness??noise;if(!match)return error("I can find exact caption text, cut a quoted caption, change a caption, brighten/darken a named camera, reduce noise on a named microphone, or switch camera at a specified source time. Choose a supported local request; nothing was changed.");
-  const target=camera?camera[1]:brightness?brightness[2]:(noise?.[1]??noise?.[2]??"");
-  const found=resolveTrack(draft,media,target,noise?"audio":"video");
+  const gain=/^set (.+?) (?:gain|volume) to (\d+(?:\.\d+)?)(%|x)?$/i.exec(clause);
+  const turn=/^turn (?:the )?(.+?) (up|down)(?: by (\d+(?:\.\d+)?)%)?$/i.exec(clause)??/^turn (up|down) (?:the )?(.+?)(?: by (\d+(?:\.\d+)?)%)?$/i.exec(clause)?.map((v,i,a)=>i===1?a[2]:i===2?a[1]:v);
+  const match=camera??brightness??noise??gain??turn;if(!match)return error("I can find saved captions, cut a selected or explicit source range, adjust a named camera or microphone, and switch cameras. Open AI reels for a portrait export. No changes were made.");
+  const target=camera?camera[1]:brightness?brightness[2]:(gain?.[1]??turn?.[1]??noise?.[1]??noise?.[2]??"");
+  const found=resolveTrack(draft,media,target,noise||gain||turn?"audio":"video");
   if(!found)return error("I could not uniquely match "+target+" to a ready local track. Use its exact label in Local files.");
   const {track,asset}=found,base={...common,trackId:track.id,assetId:asset.id,sourceVersion:asset.sourceVersion!};
-  const key=(camera?"camera":noise?"audio":"video")+":"+track.id;
+  const key=(camera?"camera":gain||turn?"gain":noise?"audio":"video")+":"+track.id;
   if(used.has(key))return error("Review repeated changes to the same track separately.");used.add(key);
   if(camera){const time=sourceTime(camera[2]);if(track.kind!=="camera"||!track.includedInProgram||!Number.isSafeInteger(time)||time<0||time>=draft.durationMs)return error("Choose an available camera and source time inside the episode.");actions.push({...base,kind:"camera",timestampMs:time});labels.push("Switch to "+track.label+" at "+clock(time));}
+  else if(gain||turn){
+   const amount=gain?(gain[3]==="%"?Number(gain[2]):Number(gain[2])*100):track.volume*(1+(turn![2].toLowerCase()==="up"?1:-1)*Number(turn![3]??10)/100);
+   if(!Number.isFinite(amount)||amount<50||amount>200||track.muted||draft.keyframes.some(k=>k.trackId===track.id&&k.property==="volume"))return error("Choose a gain between 50% and 200% on an audible microphone without volume automation.");
+   actions.push({...base,kind:"gain",amount:Math.round(amount)});labels.push(track.label+" · volume "+track.volume+"% → "+Math.round(amount)+"% (not noise reduction)");
+  }
   else if(brightness){const delta=brightness[3]!==undefined?Number(brightness[3]):10;if(!Number.isFinite(delta)||delta<=0||delta>100)return error("Choose a brightness adjustment from 1 to 100.");const amount=Math.max(-100,Math.min(100,track.brightness+(brightness[1].toLowerCase()==="darken"?-delta:delta)));actions.push({...base,kind:"video",amount});labels.push(track.label+" · brightness "+track.brightness+" → "+amount);}
   else{const amount=noise?.[3]!==undefined?Number(noise[3]):Math.max(track.noiseReduction,20);if(!Number.isFinite(amount)||amount<0||amount>100)return error("Choose noise reduction from 0 to 100.");actions.push({...base,kind:"audio",amount});labels.push(track.label+" · noise reduction "+track.noiseReduction+" → "+amount);}
  }
@@ -77,6 +115,15 @@ export function applyLocalProposal(draft:TimelineDraft,media:ReviewMediaInventor
    const c=next.captions.find(x=>x.id===action.cue.id&&x.text===action.cue.text&&x.startMs===action.cue.startMs&&x.endMs===action.cue.endMs);
    if(!c||!action.text.trim()||action.text.length>4000)throw new Error("Caption evidence changed.");
    next=updateTimelineCaption(next,c.id,{text:action.text},now);
+  }else if(action.kind==="range-cut"){
+   if(!media.hasPlayableProgram)throw Error("The local program is unavailable.");
+   validateRange(next,action.startMs,action.endMs);
+   next=applyTimelineEdit(setTimelineRange(next,action.startMs,action.endMs,"program",now),"delete-section",now,"program");
+  }else if(action.kind==="gain"){
+   const track=next.tracks.find(t=>t.id===action.trackId&&t.sourceAssetId===action.assetId&&t.kind==="microphone"&&t.includedInProgram&&!t.muted);
+   const asset=media.audio.find(a=>a.id===action.assetId&&a.status==="ready"&&a.sourceVersion===action.sourceVersion);
+   if(!track||!asset||!Number.isFinite(action.amount)||action.amount<50||action.amount>200||next.keyframes.some(k=>k.trackId===track.id&&k.property==="volume"))throw Error("Microphone identity, gain or automation changed.");
+   next=updateTimelineTrackMix(next,track.id,{volume:action.amount},now);
   }else next=applyLocalAiEdit(next,{...action,draftVersion:next.version},media,now);
  }
  return commitTimelineDraftChange(draft,next,"Apply reviewed local editing proposal",now);

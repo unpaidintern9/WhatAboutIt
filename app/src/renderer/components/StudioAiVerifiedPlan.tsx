@@ -43,7 +43,7 @@ export function StudioAiVerifiedPlan({tools,invoke,signedIn}:{tools:LocalToolsPr
  return <section className="studio-ai-local-chat" aria-label="Verified local editing">
  <p className="studio-ai-subtle">Verified draft editing · no cloud media upload. Explicit source times or a unique quoted saved caption; combine reviewed edits. Recording and export settings are unchanged.</p>
  {!signedIn&&<p>Connect to the private AI workspace before reviewing a shared plan. Existing offline editing remains available.</p>}
- {!ready&&signedIn&&<p>Open Review, finish recording and save the current draft first. Cloud-only and imported originals are held.</p>}
+ {!ready&&signedIn&&<p role="status">{tools.disabled?"Finish recording first.":tools.loading?"Loading current local sources.":tools.saveFailed?"The draft save failed. Use Save in Review before verifying edits.":!tools.saved||draft?.hasUnsavedChanges?"Save the current draft in Review before verifying edits.":"Open the completed local episode in Review. Cloud-only and imported originals are held."}</p>}
  <form className="studio-ai-memory-form" onSubmit={e=>{e.preventDefault();prepare();}}>
  <label>Local edit request<textarea rows={2} maxLength={1000} value={request} disabled={busy} onChange={e=>{setRequest(e.target.value);setReview(undefined);}} placeholder="Cut 01:20 to 01:23"/></label>
  <small>Try “remove “exact words”” or “set guest mic gain to 1.2 and set camera two brightness to 0.05”. Separate edits with a semicolon or and.</small>
