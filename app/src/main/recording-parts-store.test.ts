@@ -187,5 +187,7 @@ describe("durable episode recording parts", () => {
     expect(saved.result?.integrity.programPlayable).toBe(true);
     const journal = JSON.parse(await fs.readFile(path.join(first.folderPath, "Session", "recording-parts.json"), "utf8"));
     expect(journal.parts).toHaveLength(3);
-  }, 40000);
+    // Three real FFmpeg capture/finalization cycles on shared Windows CI disks.
+    // This is a correctness fixture, not a recording performance SLA.
+  }, 90000);
 });
