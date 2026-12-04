@@ -14,9 +14,9 @@ import {draftIdentity,stableJson,makeStudioPlan,applyStudioPlan,LOCAL26_CAPABILI
 const sha=(s:string)=>createHash("sha256").update(s).digest("hex");
 const safeId=(v:unknown):v is string=>typeof v==="string"&&/^[A-Za-z0-9_-]{1,180}$/.test(v);
 const identity=(s:{size:number;mtimeMs:number;ctimeMs:number;ino:number;dev:number})=>[s.size,s.mtimeMs,s.ctimeMs,s.ino,s.dev].join(":");
-function idle(signal:AbortSignal){signal.throwIfAborted();const w=mediaWorkStatus();if(w.capturing>0||w.finalizing>0)throw new Error("Finish capture and recording finalization before verifying an edit.");}
-function child(root:string,file:string){const rel=path.relative(root,file);return !!rel&&rel!==".."&&!rel.startsWith(".."+path.sep)&&!path.isAbsolute(rel);}
-async function safeFile(root:string,file:string){
+export function idle(signal:AbortSignal){signal.throwIfAborted();const w=mediaWorkStatus();if(w.capturing>0||w.finalizing>0)throw new Error("Finish capture and recording finalization before verifying an edit.");}
+export function child(root:string,file:string){const rel=path.relative(root,file);return !!rel&&rel!==".."&&!rel.startsWith(".."+path.sep)&&!path.isAbsolute(rel);}
+export async function safeFile(root:string,file:string){
  if(!child(root,file))throw new Error("File is outside the authorized episode.");
  const rel=path.relative(root,file);let current=root;
  for(const part of rel.split(path.sep)){current=path.join(current,part);const info=await fs.lstat(current);if(info.isSymbolicLink())throw new Error("Linked files or directories are not eligible for AI local editing.");}
@@ -24,7 +24,7 @@ async function safeFile(root:string,file:string){
  const s=await fs.stat(resolved);if(!s.isFile())throw new Error("Expected a local regular file.");
  return resolved;
 }
-async function episodeRoot(id:string){
+export async function episodeRoot(id:string){
  if(!safeId(id))throw new Error("Invalid episode ID.");
  const root=await fs.realpath(getEpisodesRoot()),folder=path.join(root,id),info=await fs.lstat(folder);
  if(!info.isDirectory()||info.isSymbolicLink()||path.relative(folder,await fs.realpath(folder))!=="")throw new Error("Episode folder is not an authorized local directory.");
@@ -32,7 +32,7 @@ async function episodeRoot(id:string){
  if(meta.id!==id)throw new Error("Episode metadata identity mismatch.");
  return folder;
 }
-async function readSaved(root:string,episodeId:string,expected:string){
+export async function readSaved(root:string,episodeId:string,expected:string){
  return withLocalProjectSave(episodeId,async()=>{
   const f=await safeFile(root,path.join(root,"Session","draft-timeline.json"));
   const stat=await fs.stat(f);if(stat.size>32*1024*1024)throw new Error("Draft exceeds local review bound.");
@@ -41,9 +41,14 @@ async function readSaved(root:string,episodeId:string,expected:string){
   return draft;
  });
 }
-async function hashAsset(folder:string,asset:ReviewMediaAsset,offset:number,signal:AbortSignal):Promise<StudioAsset>{
+export async function hashAsset(folder:string,asset:ReviewMediaAsset,offset:number,signal:AbortSignal,inventoryFolder=folder):Promise<StudioAsset>{
  if(asset.status!=="ready"||!asset.filePath||!asset.sourceVersion||!safeId(asset.id)||asset.originalFilePath)throw new Error("Original local recording required; imported/transcoded or cloud-only sources need separate acceptance.");
- const file=await safeFile(folder,path.resolve(asset.filePath));
+ // The configured root may have a Windows short-name or junction alias.
+ // Map ONLY the lexical relative path beneath the same canonical inventory root.
+ if(path.relative(folder,await fs.realpath(inventoryFolder))!=="")throw new Error("Inventory root changed.");
+ const lexicalRoot=path.resolve(inventoryFolder),lexicalFile=path.resolve(asset.filePath);
+ if(!child(lexicalRoot,lexicalFile))throw new Error("File is outside the authorized episode.");
+ const file=await safeFile(folder,path.join(folder,path.relative(lexicalRoot,lexicalFile)));
  const first=await fs.stat(file);
  if(!first.size||asset.sizeBytes!==first.size||asset.sourceVersion!==[first.size,first.mtimeMs,first.ctimeMs].join(":"))throw new Error("Local source changed; reload Review.");
  const handle=await fs.open(file,"r");
@@ -80,7 +85,7 @@ export class LocalStudio26Session {
   const used=before.tracks.filter(t=>t.includedInProgram&&t.kind!=="markers");
   if(!used.length||!used.some(t=>t.kind==="program")||new Set(used.map(t=>t.sourceAssetId)).size!==used.length)throw new Error("Current tracks cannot be uniquely bound to original recordings.");
   const assets:StudioAsset[]=[];
-  for(const track of used){const asset=catalog.find(a=>a.id===track.sourceAssetId);if(!asset||!Number.isSafeInteger(track.syncOffsetMs)||!asset.durationMs||!Number.isSafeInteger(asset.durationMs))throw new Error("Every included recording must have a ready source and confirmed timing.");assets.push(await hashAsset(folder,asset,track.syncOffsetMs,this.signal));}
+  for(const track of used){const asset=catalog.find(a=>a.id===track.sourceAssetId);if(!asset||!Number.isSafeInteger(track.syncOffsetMs)||!asset.durationMs||!Number.isSafeInteger(asset.durationMs))throw new Error("Every included recording must have a ready source and confirmed timing.");assets.push(await hashAsset(folder,asset,track.syncOffsetMs,this.signal,media.episodeFolder));}
   await readSaved(folder,episodeId,expected);
   idle(this.signal);if(this.inventory()!==media)throw new Error("The episode inventory changed while verifying.");
   const source_revision=sha(stableJson(assets));
