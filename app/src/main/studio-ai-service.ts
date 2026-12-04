@@ -3,6 +3,10 @@ import { randomUUID } from "node:crypto";
 import { AI_GATEWAY, aiContext, validAiReference, validStudioEpisode, type StudioAiCommand, type StudioAiMessage, type StudioAiSnapshot } from "../shared/studio-ai";
 import { mediaWorkStatus } from "./media-work-scheduler";
 import {StudioAiUpload} from "./studio-ai-upload";
+import {LocalStudio26Session} from "./studio-ai-local-v26";
+import {validEditingDescriptor,parseCheckpointPage} from "../shared/studio-ai-v26";
+import type {ReviewMediaInventory} from "../shared/review-media";
+import type {CheckpointPage} from "../shared/studio-ai-v26-types";
 import {mapVerifiedPage,mergeVerifiedTranscript,type CloudTranscriptState} from "../shared/studio-ai-transcript";
 import type {UploadPin} from "../shared/studio-ai-upload";
 import {parseProducerExtras,safePlaybackGrant,knowledgeList,knowledgeMatches,type PlaybackGrant,type KnowledgeSource,type KnowledgeMatch} from "../shared/studio-ai-producer";
@@ -70,8 +74,14 @@ class DesktopAi {
   private jobPin?:UploadPin;
   private analysisSource?:Json;
   private transcript?:CloudTranscriptState;
+  private editingContractReady=false;
+  private checkpoints?:CheckpointPage;
+  private checkpointCursors=new Set<string>();
+  private local26:LocalStudio26Session;
+  constructor(contents:WebContents){this.local26=new LocalStudio26Session(contents,()=>reviewInventories.get(contents.id),this.lifetime.signal);}
+  private async localOwner(){const account=await this.request("/auth/me");if(!hexId(account.project_id)||account.project_id!==this.account.project_id)throw new Error("Current authenticated owner project changed.");return account.project_id;}
   snapshot(): StudioAiSnapshot {
-    return { signedIn: this.signedIn, available: this.available, messages: [...this.messages], conversationId: this.conversation, recent: [...this.recent], pending: !!this.pending, notice: this.notice, plan: this.plan, accountScope: hexId(this.account.project_id) ? this.account.project_id : undefined, episodes: this.episodes, nextCursor: this.nextCursor, analysis: this.analysis, execution: this.execution, job: this.job, preferences: this.preferences, approvalPending: !!this.approval && !this.execution, executionRef: this.approval?.id, chats:this.chats,chatsCursor:this.chatsCursor,history:this.history,historyCursor:this.historyCursor,restoredEpisodeId:this.restoredEpisodeId,memory:this.memory,memorySources:this.memorySources,resultRefs:this.resultRefs,maxApprovalUsd:this.limit,error:this.error,retryAfterMs:this.retryAfterMs,editorial:this.editorial,quality:this.quality,continuationReady:!!this.continuation,playback:this.playback&&this.playback.expiresAt>Date.now()?this.playback:undefined,knowledge:this.knowledge,knowledgeMatches:this.matches,knowledgeText:this.knowledgeText,capabilities:this.capabilities,selectedResult:this.selectedResult,upload:this.uploadClient.snapshot(),transcript:this.transcript };
+    return { signedIn: this.signedIn, available: this.available, messages: [...this.messages], conversationId: this.conversation, recent: [...this.recent], pending: !!this.pending, notice: this.notice, plan: this.plan, accountScope: hexId(this.account.project_id) ? this.account.project_id : undefined, episodes: this.episodes, nextCursor: this.nextCursor, analysis: this.analysis, execution: this.execution, job: this.job, preferences: this.preferences, approvalPending: !!this.approval && !this.execution, executionRef: this.approval?.id, chats:this.chats,chatsCursor:this.chatsCursor,history:this.history,historyCursor:this.historyCursor,restoredEpisodeId:this.restoredEpisodeId,memory:this.memory,memorySources:this.memorySources,resultRefs:this.resultRefs,maxApprovalUsd:this.limit,error:this.error,retryAfterMs:this.retryAfterMs,editorial:this.editorial,quality:this.quality,continuationReady:!!this.continuation,playback:this.playback&&this.playback.expiresAt>Date.now()?this.playback:undefined,knowledge:this.knowledge,knowledgeMatches:this.matches,knowledgeText:this.knowledgeText,capabilities:this.capabilities,selectedResult:this.selectedResult,upload:this.uploadClient.snapshot(),transcript:this.transcript,editingContractReady:this.editingContractReady,checkpoints:this.checkpoints,...this.local26.snapshot() };
   }
   private async call(path: string, body?: Json, auth = true): Promise<Json> {
     if (this.disposed) throw new Error("Studio window closed.");
@@ -108,7 +118,7 @@ class DesktopAi {
     return this.call(path, body);
   }
   private resetConversation() { this.messages = []; this.conversation = undefined; this.previous = undefined; this.pending = undefined; this.plan = undefined; this.planSource = undefined; this.approval = undefined; this.execution = undefined; this.job = undefined; this.history=[];this.historyCursor=undefined;this.restoredEpisodeId=undefined;this.memorySources=[];this.resultRefs=[];this.editorial=undefined;this.quality=undefined;this.continuation=undefined;this.playback=undefined;this.followedContinuations.clear();this.selectedResult=undefined;this.planUpload=undefined;this.planResult=undefined;this.jobPin=undefined; }
-  private clearAccount() { this.account = {}; this.limit = 0; this.episodes = undefined; this.nextCursor = undefined; this.analysis = undefined; this.preferences = undefined; this.chats=undefined;this.chatsCursor=undefined;this.chatQuery="";this.chatArchived=false;this.memory=undefined;this.knowledge=undefined;this.matches=undefined;this.knowledgeText=undefined;this.capabilities=[];this.uploadClient.clear();this.analysisSource=undefined;this.transcript=undefined; }
+  private clearAccount() { this.account = {}; this.limit = 0; this.episodes = undefined; this.nextCursor = undefined; this.analysis = undefined; this.preferences = undefined; this.chats=undefined;this.chatsCursor=undefined;this.chatQuery="";this.chatArchived=false;this.memory=undefined;this.knowledge=undefined;this.matches=undefined;this.knowledgeText=undefined;this.capabilities=[];this.uploadClient.clear();this.analysisSource=undefined;this.transcript=undefined;this.local26.clear();this.editingContractReady=false;this.checkpoints=undefined;this.checkpointCursors.clear(); }
   private assertIdle() { if (this.pending || (this.execution && !terminalExecution(this.execution.status)) || (this.approval && !this.execution)) throw new Error("Check the pending request or production run before continuing."); }
   private async readChats(query:string,archived:boolean,cursor?:string) {
     const page=parseChatList(await this.request("/v1/conversations?"+new URLSearchParams({q:query,cursor:cursor??"",archived:String(archived),limit:"20"})));
@@ -174,6 +184,7 @@ class DesktopAi {
     const job = await this.request("/v1/jobs/" + id);
     const result = job.status === "succeeded" ? await this.request("/v1/jobs/" + id + "/artifacts/result") : {};
     this.job = parseJob(id,job,result);
+    if(this.checkpoints?.id!==id){this.checkpoints=undefined;this.checkpointCursors.clear();}
     const media=obj(result.media??obj(result.result).media);
     this.jobPin=this.job.mediaVerified&&digest(media.sha256)&&ticks(media.bytes)&&media.bytes>0?{id,sha256:media.sha256,bytes:media.bytes}:undefined;
     this.quality=parseProductionEvidence(obj(result.result??result));
@@ -398,6 +409,43 @@ class DesktopAi {
           await this.request("/v1/jobs/"+command.jobId+"/"+command.action,{});await this.readJob(command.jobId);break;
         }
         case "job": {await this.readJob(command.jobId);this.notice="Job details loaded.";break;}
+        case "editing-contract": {
+          this.editingContractReady=validEditingDescriptor(await this.request("/v1/studio/editing-contract"));
+          if(!this.editingContractReady)throw new Error("Shared editing contract unavailable or incompatible.");
+          this.notice="Shared editing contract loaded. Local operations require independent approval.";break;
+        }
+        case "local-plan-prepare": {
+          this.assertIdle();
+          if(typeof command.allowQuantization!=="boolean"||!validStudioEpisode(command.episodeId))throw new Error("Invalid local editing request.");
+          const owner=await this.localOwner();
+          this.editingContractReady=validEditingDescriptor(await this.request("/v1/studio/editing-contract"));
+          if(!this.editingContractReady)throw new Error("Shared editing contract unavailable.");
+          await this.local26.prepare(command.episodeId,command.expectedIdentity,command.operations,command.allowQuantization,owner);
+          this.notice="Exact local proposal ready. No changes made.";break;
+        }
+        case "local-plan-approve": {
+          this.assertIdle();const owner=await this.localOwner();
+          if(!digest(command.hash)||!jobId(command.id))throw new Error("Invalid plan approval reference.");
+          await this.local26.approve(command.id,command.hash,owner);
+          // Reconfirm owner session before returning a local apply handoff.
+          if(await this.localOwner()!==owner){this.local26.clear();throw new Error("Owner session changed.");}
+          this.notice="Local proposal reverified. The editor must still compare its live draft and use the existing save queue.";break;
+        }
+        case "local-plan-clear": {this.local26.clear();break;}
+        case "checkpoints": {
+          if(!jobId(command.jobId)||this.job?.id!==command.jobId)throw new Error("Select an authorized job.");
+          const cursor=command.cursor;
+          if(cursor!==undefined&&(typeof cursor!=="string"||!cursor||cursor.length>512||this.checkpoints?.id!==command.jobId||this.checkpoints.next_cursor!==cursor||this.checkpointCursors.has(cursor)))throw new Error("Invalid checkpoint continuation.");
+          const q=new URLSearchParams({limit:"16",...(cursor?{cursor}:{})});
+          const page=parseCheckpointPage(command.jobId,await this.request("/v1/jobs/"+command.jobId+"/checkpoints?"+q));
+          if(!cursor){this.checkpointCursors.clear();this.checkpoints=undefined;}
+          if(cursor)this.checkpointCursors.add(cursor);
+          if(page.next_cursor&&this.checkpointCursors.has(page.next_cursor))throw new Error("Checkpoint cursor repeated; coverage is incomplete.");
+          const all=[...(this.checkpoints?.checkpoints??[]),...page.checkpoints];
+          if(all.length>2048)throw new Error("Checkpoint display bound reached; coverage is incomplete.");
+          this.checkpoints={...page,checkpoints:[...new Map(all.map(c=>[c.stage+":"+c.sha256,c])).values()]};
+          this.notice=page.next_cursor?"Checkpoint page loaded; more pages remain.":"Reached final checkpoint page.";break;
+        }
         case "preview": {
           if(!jobId(command.jobId))throw new Error("Invalid media reference.");
           const retained=this.messages.flatMap(m=>m.producer?.artifacts??[]).find(a=>a.jobId===command.jobId);
@@ -487,10 +535,12 @@ class DesktopAi {
   }
 }
 const windows = new Map<number, DesktopAi>();
+const reviewInventories=new Map<number,ReviewMediaInventory>();
+export function rememberStudioAiReview(contents:WebContents,inventory:ReviewMediaInventory){if(trusted.has(contents.id)&&!contents.isDestroyed())reviewInventories.set(contents.id,inventory);}
 export function registerStudioAiWindow(contents: WebContents) {
   const id = contents.id;
   // Construct the client only when the assistant is first used.
-  contents.once("destroyed", () => { const client = windows.get(id); windows.delete(id); if (client) void client.dispose(); trusted.delete(id); });
+  contents.once("destroyed", () => { const client = windows.get(id); windows.delete(id); reviewInventories.delete(id); if (client) void client.dispose(); trusted.delete(id); });
   trusted.add(id);
 }
 const trusted = new Set<number>();
@@ -498,9 +548,9 @@ export function installStudioAiIpc() {
   ipcMain.handle("studio-ai:command", async (event, command: StudioAiCommand) => {
     const url = event.senderFrame?.url ?? "";
     if (!trusted.has(event.sender.id) || event.senderFrame !== event.sender.mainFrame || !(url.startsWith("file:") && /\/renderer\/index\.html(?:[?#]|$)/.test(url) || /^http:\/\/127\.0\.0\.1:5173(?:\/|$)/.test(url))) throw new Error("AI is available only inside the Studio window.");
-    if (!command || typeof command !== "object" || !["status","refresh","poll","new","logout","login","send","reopen","episodes","analyze","preferences","approve","execution","control","clip","job","preview","chats","history-more","history-change","memory","memory-change","prepared","continuation","job-control","turn-details","knowledge-list","knowledge-search","knowledge-read","knowledge-save","knowledge-delete","upload-choose","upload-begin","upload-next","upload-abort","transcript-page"].includes(command.type)) throw new Error("Invalid AI command.");
+    if (!command || typeof command !== "object" || !["status","refresh","poll","new","logout","login","send","reopen","episodes","analyze","preferences","approve","execution","control","clip","job","preview","chats","history-more","history-change","memory","memory-change","prepared","continuation","job-control","turn-details","knowledge-list","knowledge-search","knowledge-read","knowledge-save","knowledge-delete","upload-choose","upload-begin","upload-next","upload-abort","transcript-page","editing-contract","local-plan-prepare","local-plan-approve","local-plan-clear","checkpoints"].includes(command.type)) throw new Error("Invalid AI command.");
     let client = windows.get(event.sender.id);
-    if (!client) { client = new DesktopAi(); windows.set(event.sender.id,client); }
+    if (!client) { client = new DesktopAi(event.sender); windows.set(event.sender.id,client); }
     return client.run(command);
   });
 }

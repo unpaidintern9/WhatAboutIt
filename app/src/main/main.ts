@@ -1,4 +1,4 @@
-import { installStudioAiIpc, registerStudioAiWindow } from "./studio-ai-service";
+import { installStudioAiIpc, registerStudioAiWindow, rememberStudioAiReview } from "./studio-ai-service";
 import { withEpisodeLibraryStatus } from "./episode-library-status";
 import { claimStudioInstance } from "./single-instance";
 import { cancelAllReviewProxyWork } from "./review-proxy-store";
@@ -451,7 +451,11 @@ app.whenReady().then(async () => {
   ipcMain.handle("local-transcription:status", () => getLocalTranscriptionStatus());
   ipcMain.handle("local-transcription:start", (event, episodeId: string) => transcribeEpisodeLocally(episodeId, (progress) => event.sender.send("local-transcription:progress", progress)));
   ipcMain.handle("local-transcription:cancel", (_event, episodeId: string) => cancelLocalTranscription(episodeId));
-  ipcMain.handle("review-media:load", (_event, episodeId) => loadReviewMedia(episodeId));
+  ipcMain.handle("review-media:load", async (event, episodeId) => {
+    const inventory=await loadReviewMedia(episodeId);
+    if(event.senderFrame===event.sender.mainFrame)rememberStudioAiReview(event.sender,inventory);
+    return inventory;
+  });
   ipcMain.handle("review-audio:prepare", (event, input: { episodeId: string; track: import("../shared/timeline").TimelineTrack }) => prepareReviewAudio(String(event.sender.id), input.episodeId, input.track));
   ipcMain.on("review-audio:cancel", (event) => cancelPreparedReviewAudio(String(event.sender.id)));
   onReviewMediaUpdate((update) => {
