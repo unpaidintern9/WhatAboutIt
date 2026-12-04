@@ -1,0 +1,129 @@
+/** Dedicated portrait output. Uses the existing FFmpeg binaries and scheduler, not the full-episode export pipeline. */
+import fs from "node:fs/promises";
+import path from "node:path";
+import os from "node:os";
+import {createHash,randomUUID} from "node:crypto";
+import {BrowserWindow,dialog,shell,type WebContents} from "electron";
+import type {ReviewMediaInventory} from "../shared/review-media";
+import type {ReelRequest,ReelSource,ReelPlan,ReelReceipt} from "../shared/studio-ai-reel-types";
+import {validateReelRequest,validateReelCoverage,rmsWindows,planReelShots,reelCaptions,reelAss,reelRenderArgs} from "../shared/studio-ai-reel";
+import {stableJson} from "../shared/studio-ai-v26";
+import {episodeRoot,readSaved,hashAsset,safeFile,child,idle} from "./studio-ai-local-v26";
+import {requireMediaTools,runFfmpeg,runFfprobe,runFfmpegWithProgress,type MediaTools} from "./ffmpeg-tools";
+import {mediaFilePlaybackUrl} from "./review-media-store";
+import {onCapturePriorityChange} from "./media-work-scheduler";
+const hash=(value:unknown)=>createHash("sha256").update(stableJson(value)).digest("hex");
+const sec=(n:number)=>(n/1000).toFixed(3);
+type Bound={root:string;files:Record<string,string>;sources:ReelSource[];revision:string;draft:Awaited<ReturnType<typeof readSaved>>};
+type Pending={plan:ReelPlan;request:ReelRequest;owner:string};
+export async function hashReelFile(file:string,signal:AbortSignal){
+ const handle=await fs.open(file,"r");try{const h=createHash("sha256"),buffer=Buffer.allocUnsafe(1024*1024),before=await handle.stat();let pos=0;
+ while(pos<before.size){idle(signal);const n=Math.min(buffer.length,before.size-pos),r=await handle.read(buffer,0,n,pos);if(r.bytesRead!==n)throw Error("File changed during verification.");h.update(buffer.subarray(0,n));pos+=n;}
+ const after=await handle.stat();if(before.size!==after.size||before.mtimeMs!==after.mtimeMs||before.ctimeMs!==after.ctimeMs)throw Error("File changed during verification.");return {sha256:h.digest("hex"),bytes:before.size};
+ }finally{await handle.close();}
+}
+export async function verifyReelOutput(file:string,duration:number,tools:MediaTools,signal:AbortSignal){
+ idle(signal);const probe=JSON.parse((await runFfprobe(["-v","error","-show_streams","-show_format","-of","json",file],tools)).stdout) as {streams?:{codec_type?:string;codec_name?:string;width?:number;height?:number;avg_frame_rate?:string;nb_frames?:string;duration?:string;start_time?:string}[];format?:{duration?:string}};
+ const v=probe.streams?.filter(s=>s.codec_type==="video")??[],a=probe.streams?.filter(s=>s.codec_type==="audio")??[];
+ if(v.length!==1||a.length!==1||v[0].width!==1080||v[0].height!==1920||v[0].codec_name!=="h264"||a[0].codec_name!=="aac"||v[0].avg_frame_rate!=="30/1"||Number(v[0].nb_frames)!==duration*30/1000)throw Error("Portrait output geometry, frame count or codec verification failed.");
+ const durations=[probe.format?.duration,v[0].duration,a[0].duration].map(x=>Number(x)*1000);
+ if(durations.some(x=>!Number.isFinite(x)||Math.abs(x-duration)>70)||[v[0].start_time,a[0].start_time].some(x=>!Number.isFinite(Number(x))||Math.abs(Number(x)*1000)>40))throw Error("Output audio/video clock or duration verification failed.");
+ await runFfmpeg(["-v","error","-i",file,"-map","0:v:0","-map","0:a:0","-f","null","-"],tools,signal);
+ return hashReelFile(file,signal);
+}
+export class StudioReelSession{
+ private pending?:Pending;
+ private receipt?:ReelReceipt;
+ private output?:{root:string;file:string;owner:string;receipt:ReelReceipt};
+ private controller?:AbortController;
+ private status?:{phase:"preparing"|"rendering"|"validating";progress:number};
+ constructor(private readonly contents:WebContents,private readonly inventory:()=>ReviewMediaInventory|undefined,private readonly lifetime:AbortSignal){}
+ snapshot(){return {reelPlan:this.pending?.plan,reelReceipt:this.receipt,reelProgress:this.status};}
+ clear(){this.cancel();this.pending=undefined;this.receipt=undefined;this.output=undefined;}
+ cancel(){this.controller?.abort(new Error("Reel processing cancelled."));}
+ private async work<T>(phase:"preparing"|"rendering",fn:(signal:AbortSignal)=>Promise<T>){
+  if(this.controller)throw Error("Reel processing already active.");
+  const controller=new AbortController();this.controller=controller;this.status={phase,progress:0};
+  const signal=AbortSignal.any([controller.signal,this.lifetime]);
+  const unsub=onCapturePriorityChange(active=>{if(active)controller.abort(new Error("Reel processing stopped for recording."));});
+  try{idle(signal);return await fn(signal);}finally{unsub();this.controller=undefined;this.status=undefined;}
+ }
+ private async bind(request:ReelRequest,signal:AbortSignal):Promise<Bound>{
+  idle(signal);const media=this.inventory();if(!media||media.episodeId!==request.episodeId||!media.hasPlayableProgram)throw Error("Open the saved local episode in Review first.");
+  const root=await episodeRoot(request.episodeId);
+  if(path.relative(root,await fs.realpath(media.episodeFolder))!=="")throw Error("Review source folder changed.");
+  try{await fs.lstat(path.join(root,"Session","imported-media.json"));throw Error("Imported or converted originals need verified clock mapping first.");}catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e;}
+  const draft=await readSaved(root,request.episodeId,request.expectedIdentity);
+  const ids=validateReelRequest(request,draft.durationMs),catalog=[...media.cameras,...media.audio],sources:ReelSource[]=[],files:Record<string,string>={};
+  for(const id of ids){
+   const a=catalog.find(x=>x.id===id),tracks=draft.tracks.filter(x=>x.sourceAssetId===id&&x.includedInProgram);
+   if(!a?.filePath||tracks.length!==1||!Number.isSafeInteger(a.durationMs)||a.durationMs!<=0)throw Error("Choose ready local original tracks.");
+   const track=tracks[0];
+   if(!Number.isSafeInteger(track.syncOffsetMs))throw Error("Source clock offset is unknown.");
+   if(a.kind==="camera"&&track.kind!=="camera"||a.kind==="audio"&&track.kind!=="microphone")throw Error("Track type does not match the mapped source.");
+   if(a.kind==="audio"&&(track.muted||a.audioSignal==="silent"))throw Error("Both microphone sources must be available and audible.");
+   const pin=await hashAsset(root,a,track.syncOffsetMs,signal,media.episodeFolder);
+   const focus=(n:number)=>Math.max(0,Math.min(1,(n+100)/200));
+   files[id]=await safeFile(root,path.join(root,path.relative(path.resolve(media.episodeFolder),path.resolve(a.filePath))));
+   sources.push({id,kind:pin.kind,durationMs:a.durationMs!,offsetMs:track.syncOffsetMs,focusX:focus(track.positionX),focusY:focus(track.positionY),sha256:pin.sha256,bytes:pin.bytes});
+  }
+  validateReelCoverage(request,sources);await readSaved(root,request.episodeId,request.expectedIdentity);idle(signal);
+  if(this.inventory()!==media)throw Error("Review inventory changed during source verification.");
+  return {root,files,sources,revision:hash(sources),draft};
+ }
+ private async levels(bound:Bound,id:string,start:number,duration:number,folder:string,tools:MediaTools,signal:AbortSignal){
+  const src=bound.sources.find(x=>x.id===id)!;const out=path.join(folder,id+".pcm");
+  await runFfmpeg(["-y","-v","error","-ss",sec(start+src.offsetMs),"-i",bound.files[id],"-t",sec(duration),"-map","0:a:0","-vn","-ac","1","-ar","8000","-f","s16le",out],tools,signal);
+  const bytes=await fs.readFile(out);if(bytes.length!==duration*16)throw Error("Microphone decoded sample count does not match its source clock.");
+  const samples=new Int16Array(bytes.length/2);for(let i=0;i<samples.length;i++)samples[i]=bytes.readInt16LE(i*2);
+  return rmsWindows(samples,duration);
+ }
+ async prepare(request:ReelRequest,owner:string){
+  this.clear();await this.work("preparing",async signal=>{
+   const bound=await this.bind(request,signal),tools=await requireMediaTools(),duration=request.endMs-request.startMs;
+   const tmp=await fs.mkdtemp(path.join(os.tmpdir(),"wai-reel-analysis-"));
+   try{
+    const a=await this.levels(bound,request.micA,request.startMs,duration,tmp,tools,signal);
+    const b=await this.levels(bound,request.micB,request.startMs,duration,tmp,tools,signal);
+    const shots=planReelShots(request,a,b),captions=request.captions?reelCaptions(bound.draft.captions,request.startMs,request.endMs):[];
+    if(request.captions&&!captions.length)throw Error("No saved captions cover this source interval. Transcribe or review captions first, or explicitly turn captions off.");
+    const {episodeId,startMs,endMs,cameraA,cameraB,micA,micB,wideCamera,mode}=request;
+    const body:Omit<ReelPlan,"planHash"|"expiresAt">={id:randomUUID(),episodeId,draftVersion:bound.draft.version,sourceRevision:bound.revision,startMs,endMs,cameraA,cameraB,micA,micB,wideCamera,mode,sourceChecks:bound.sources,shots,captions,captionTiming:"centisecond-nearest",audio:"continuous-two-microphone-mix",width:1080,height:1920,fps:30,qualityStatus:"EDITORIAL_REVIEW_REQUIRED"};
+    idle(signal);await readSaved(bound.root,episodeId,request.expectedIdentity);
+    this.pending={plan:{...body,planHash:hash(body),expiresAt:Date.now()+15*60*1000},request:{...request},owner};
+   }finally{await fs.rm(tmp,{recursive:true,force:true});}
+  });
+ }
+ async render(id:string,planHash:string,owner:string){
+  const pending=this.pending;if(!pending||pending.plan.id!==id||pending.plan.planHash!==planHash||pending.owner!==owner||pending.plan.expiresAt<=Date.now())throw Error("Prepare a current exact reel plan.");
+  const plan=pending.plan,request=pending.request;
+  await this.work("rendering",async signal=>{
+   const win=BrowserWindow.fromWebContents(this.contents);if(!win||win.isDestroyed())throw Error("Studio window is unavailable.");
+   const answer=await dialog.showMessageBox(win,{type:"question",title:"Render reviewed portrait reel",message:"Render this exact 1080 × 1920 reel?",detail:((plan.endMs-plan.startMs)/1000)+" seconds · "+plan.shots.length+" shots · "+plan.captions.length+" captions\n"+plan.shots.map(s=>sec(s.startMs)+"–"+sec(s.endMs)+"s: "+s.layout).join("\n")+"\nContinuous audio from confirmed microphones. Original files and the episode draft stay unchanged.\nPlan SHA-256: "+planHash,buttons:["Cancel","Render reel"],defaultId:0,cancelId:0,noLink:true});
+   if(answer.response!==1)throw Error("Render cancelled. No media changed.");
+   const bound=await this.bind(request,signal);
+   if(plan.expiresAt<=Date.now()||bound.revision!==plan.sourceRevision||bound.draft.version!==plan.draftVersion)throw Error("Source or draft changed after plan review.");
+   const tools=await requireMediaTools(),exports=path.join(bound.root,"Exports");
+   await fs.mkdir(exports,{recursive:true});const es=await fs.lstat(exports);
+   if(!es.isDirectory()||es.isSymbolicLink()||path.relative(exports,await fs.realpath(exports))!=="")throw Error("The export directory is not a safe local directory.");
+   const folder=path.join(exports,"AI Reel "+plan.id);
+   await fs.mkdir(folder);
+   let published=false;
+   try{
+    const captionFile=plan.captions.length?path.join(folder,"captions.ass"):undefined,temporary=path.join(folder,".rendering.mp4"),final=path.join(folder,"reel.mp4");
+    if(captionFile)await fs.writeFile(captionFile,reelAss(plan.captions),{encoding:"utf8",flag:"wx"});
+    await runFfmpegWithProgress(reelRenderArgs(plan,bound.files,captionFile,temporary),{durationMs:plan.endMs-plan.startMs,signal,onProgress:p=>{this.status={phase:"rendering",progress:Math.min(99,p)};}},tools);
+    this.status={phase:"validating",progress:99};
+    const verification=await verifyReelOutput(temporary,plan.endMs-plan.startMs,tools,signal);
+    // Independently rehash originals and compare the same saved draft before making output visible.
+    const finalBound=await this.bind(request,signal);if(finalBound.revision!==plan.sourceRevision||finalBound.root!==bound.root)throw Error("Source changed during rendering; output held.");
+    idle(signal);await safeFile(bound.root,temporary);await fs.rename(temporary,final);await safeFile(bound.root,final);
+    const readback=await hashReelFile(final,signal);if(verification.sha256!==readback.sha256||verification.bytes!==readback.bytes)throw Error("Final reel readback mismatch.");
+    const receipt:ReelReceipt={id:plan.id,episodeId:plan.episodeId,planHash,sha256:readback.sha256,bytes:readback.bytes,width:1080,height:1920,fps:30,durationMs:plan.endMs-plan.startMs,playbackUrl:mediaFilePlaybackUrl(final),qualityStatus:"EDITORIAL_REVIEW_REQUIRED",technicalStatus:"TECHNICALLY_VERIFIED",ownerApproved:false,audio:plan.audio,shotCount:plan.shots.length,captionCount:plan.captions.length};
+    await fs.writeFile(path.join(folder,"reel-receipt.json"),JSON.stringify({plan,receipt:{...receipt,playbackUrl:undefined}},null,2),{encoding:"utf8",flag:"wx"});
+    this.receipt=receipt;this.output={root:bound.root,file:final,owner,receipt};this.pending=undefined;published=true;
+   }finally{if(!published){const stat=await fs.lstat(folder).catch(()=>undefined);if(stat?.isDirectory()&&!stat.isSymbolicLink()&&child(bound.root,folder)&&path.relative(folder,await fs.realpath(folder))==="")await fs.rm(folder,{recursive:true,force:true});}}
+  });
+ }
+ async open(id:string,owner:string){const o=this.output;if(!o||o.receipt.id!==id||o.owner!==owner||this.inventory()?.episodeId!==o.receipt.episodeId)throw Error("Select the current verified reel.");shell.showItemInFolder(await safeFile(o.root,o.file));}
+}

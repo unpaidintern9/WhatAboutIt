@@ -6,6 +6,7 @@ import type { ProducerExtras, PlaybackGrant, KnowledgeSource, KnowledgeMatch } f
 import type {AiUploadState} from "./studio-ai-upload";
 import type {CloudTranscriptState} from "./studio-ai-transcript";
 import type {LocalPlanReview,LocalPlanAuthorization,LocalPlanReceipt,CheckpointPage} from "./studio-ai-v26-types";
+import type {ReelRequest,ReelPlan,ReelReceipt} from "./studio-ai-reel-types";
 export type StudioAiMessage = { role: "user" | "assistant"; text: string; producer?: ProducerExtras; turnId?:string };
 export type StudioAiSnapshot = {
   signedIn: boolean;
@@ -54,6 +55,9 @@ export type StudioAiSnapshot = {
   localAuthorization?:LocalPlanAuthorization;
   localReceipt?:LocalPlanReceipt;
   checkpoints?:CheckpointPage;
+  reelPlan?:ReelPlan;
+  reelReceipt?:ReelReceipt;
+  reelProgress?:{phase:"preparing"|"rendering"|"validating";progress:number};
 };
 export type StudioAiCommand =
   | { type: "status" | "refresh" | "poll" | "new" | "logout" }
@@ -76,6 +80,10 @@ export type StudioAiCommand =
   | {type:"local-plan-confirm-save";hash:string}
   | {type:"local-plan-clear"}
   | {type:"checkpoints";jobId:string;cursor?:string}
+  | {type:"reel-prepare";request:ReelRequest}
+  | {type:"reel-render";id:string;hash:string}
+  | {type:"reel-cancel"}
+  | {type:"reel-open";id:string}
   | {type:"upload-choose"}
   | {type:"upload-begin";resumeId?:string}
   | {type:"upload-next"}
