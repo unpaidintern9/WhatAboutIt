@@ -1,6 +1,7 @@
 import { record, rows, string, ticks, jobId } from "./studio-ai-production";
+import {renderDirectionEvidence,type RenderDirectionEvidence} from "./studio-ai-v26-direction";
 export type EditorialEvidence={requested?:number;proposed?:number;eligible?:number;newRender?:number;reused?:number;shortfall?:number;reason:string;scope:string;clips:{title:string;excerpt:string;duration?:number;reusedJob?:string}[];rejections:{title:string;reason:string}[]};
-export type ProductionEvidence={audio:string[];audioAccepted:boolean;pacing?:{proposed?:number;removed?:number;seconds?:number;unresolved:boolean;decisions:string[]};configuration:string[];findings:{title:string;evidence:string;correction:string}[]};
+export type ProductionEvidence={direction?:RenderDirectionEvidence;audio:string[];audioAccepted:boolean;pacing?:{proposed?:number;removed?:number;seconds?:number;unresolved:boolean;decisions:string[]};configuration:string[];findings:{title:string;evidence:string;correction:string}[]};
 const count=(v:unknown):number|undefined=>ticks(v)?v:undefined;
 const finite=(v:unknown):v is number=>typeof v==="number"&&Number.isFinite(v);
 export function parseEditorialEvidence(value:unknown):EditorialEvidence|undefined {
@@ -20,5 +21,5 @@ export function parseProductionEvidence(value:unknown):ProductionEvidence {
    if(ticks(a.clipped_samples))audio.push(a.clipped_samples+" clipped samples");
  }
  const pacing=Object.keys(p).length||Object.keys(edit).length?{proposed:Array.isArray(v.proposed_edits)?v.proposed_edits.length:undefined,removed:Array.isArray(edit.removed)?edit.removed.length:undefined,seconds:ticks(edit.removed_duration_ticks)?edit.removed_duration_ticks/90000:undefined,unresolved:p.status==="REVIEW_UNRESOLVED_RETAIN_ORIGINAL",decisions:rows(p.decisions).slice(0,12).map(x=>(x.remove===true?"Suggested removal: ":"Retained: ")+string(x.reason))}:undefined;
- return {audio,audioAccepted:a.status==="VERIFIED_LIVE",pacing,configuration:[string(cfg.preset??cfg.profile),ticks(cfg.width)&&ticks(cfg.height)?cfg.width+" × "+cfg.height:"",finite(cfg.fps)?cfg.fps+" FPS":""].filter(Boolean),findings:rows(review.actionable).slice(0,30).map(x=>({title:string(x.category)||"Review finding",evidence:string(x.evidence),correction:string(x.correction)}))};
+ return {direction:renderDirectionEvidence(v),audio,audioAccepted:a.status==="VERIFIED_LIVE",pacing,configuration:[string(cfg.preset??cfg.profile),ticks(cfg.width)&&ticks(cfg.height)?cfg.width+" × "+cfg.height:"",finite(cfg.fps)?cfg.fps+" FPS":""].filter(Boolean),findings:rows(review.actionable).slice(0,30).map(x=>({title:string(x.category)||"Review finding",evidence:string(x.evidence),correction:string(x.correction)}))};
 }

@@ -5,6 +5,8 @@ import {terminalExecution} from "../../shared/studio-ai-production";
 import {StudioAiLocalTools,type LocalToolsProps} from "./StudioAiLocalTools";
 import {StudioAiProductionPanel} from "./StudioAiProductionPanel";
 import {StudioAiLocalChat} from "./StudioAiLocalChat";
+import {StudioAiDirectionOptions} from "./StudioAiDirectionOptions";
+import {directionSuffix,type DirectionIntent} from "../../shared/studio-ai-v26-direction";
 import {StudioAiProducerDetails} from "./StudioAiProducerDetails";
 import {StudioAiKnowledgePanel} from "./StudioAiKnowledgePanel";
 import {StudioAiUploadPanel} from "./StudioAiUploadPanel";
@@ -30,6 +32,7 @@ function MemoryForm({memory,busy,act}:{memory:AiMemorySettings;busy:boolean;act:
 export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Props){
   const [state,setState]=useState<StudioAiSnapshot>();
   const [localMode,setLocalMode]=useState(false);
+  const [direction,setDirection]=useState<DirectionIntent>({});
   const [indexable,setIndexable]=useState(true);
   const [resultId,setResultId]=useState<string>();
   const [uploadId,setUploadId]=useState<string>();
@@ -65,19 +68,19 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
       const v=await invoke(command);
       if(!mounted.current)return v;
       setState(v);
-      if(!v.signedIn){setMessage("");setCloudEpisode(undefined);setUseEpisode(true);setResultId(undefined);setUploadId(undefined);}
+      if(!v.signedIn){setDirection({});setMessage("");setCloudEpisode(undefined);setUseEpisode(true);setResultId(undefined);setUploadId(undefined);}
       if(!v.error){
-        if(command.type==="new"){setCloudEpisode(undefined);setUseEpisode(true);setMessage("");setResultId(undefined);setUploadId(undefined);setIndexable(true);follow.current=true;}
-        if(command.type==="reopen"||command.type==="history-more"){
+        if(command.type==="new"){setDirection({});setCloudEpisode(undefined);setUseEpisode(true);setMessage("");setResultId(undefined);setUploadId(undefined);setIndexable(true);follow.current=true;}
+        if(command.type==="reopen"||command.type==="history-more"){setDirection({});
           setResultId(undefined);setUploadId(undefined);
           const id=v.restoredEpisodeId;
           setCloudEpisode(id?{id,title:v.episodes?.find(e=>e.id===id)?.title??(episode?.id===id?episode.title:"Saved episode")}:undefined);
           setUseEpisode(false);setPanel(undefined);follow.current=true;
         }
         if(command.type==="chats")setLoadedHistory({query:command.query.trim(),archived:command.archived});
-        if(command.type==="send"){setMessage("");setIndexable(true);follow.current=true;setPanel(undefined);}
+        if(command.type==="send"){setMessage("");setDirection({});setIndexable(true);follow.current=true;setPanel(undefined);}
       }
-      if(command.type==="send"&&v.pending){setMessage("");setIndexable(true);}
+      if(command.type==="send"&&v.pending){setMessage("");setDirection({});setIndexable(true);}
       if(v.pending||v.execution&&!terminalExecution(v.execution.status))setMonitoring(!v.error||!!v.retryAfterMs);
       return v;
     }catch(e){if(mounted.current){setError(e instanceof Error?e.message:"AI request unavailable.");setMonitoring(false);}return undefined;}
@@ -114,7 +117,8 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
   function selectResult(id:string){if(locked)return;setUploadId(undefined);if(message.trim()&&!window.confirm("Replace the unsent message?"))return;setResultId(id);setUseEpisode(false);setMessage("Make another version of this edit: ");setPanel(undefined);setLocalMode(false);composer.current?.focus();}
   function openResult(r:AiResultReference){setPanel(undefined);dispatch(r.type==="execution"?{type:"execution",executionId:r.id}:r.type==="job"?{type:"job",jobId:r.id}:{type:"prepared",episodeId:r.id});}
   const status=error||state?.error||(waiting?state?.notice:undefined);
-  const canSend=!!state?.signedIn&&state.available&&!locked&&!state.historyCursor&&!differentEpisode&&!!message.trim();
+  const outgoing=message+(state?.cameraDirectionAvailable?directionSuffix(direction):"");
+  const canSend=outgoing.length<=4000&&!!state?.signedIn&&state.available&&!locked&&!state.historyCursor&&!differentEpisode&&!!message.trim();
   return <section className={"studio-ai-view studio-ai-compact"+(embedded?" studio-ai-embedded":"")} aria-label="AI Assistant">
     <header className="studio-ai-top">
       <div><h2>{embedded?"Ask about this episode":"Assistant"}</h2><span className="studio-ai-subtle">{state?.signedIn?(state.available?"Private studio":"Cloud processing unavailable"):"Your private studio"}</span></div>
@@ -165,7 +169,7 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
       {state.preferences?.map((p,i)=><p key={i}><strong>{p.category}</strong> · {p.summary}</p>)}
       </>:<p className="studio-ai-subtle">Sign in to manage cloud memory and saved conversations. Local editing does not require AI access.</p>}
     </section>}
-    {localMode&&localTools?<StudioAiLocalChat tools={localTools}/>:!invoke||!state?.signedIn?<div className="studio-ai-signin">
+    {localMode&&localTools?<StudioAiLocalChat tools={localTools} invoke={act} directInvoke={invoke} signedIn={!!state?.signedIn}/>:!invoke||!state?.signedIn?<div className="studio-ai-signin">
       <h3>What are we creating today?</h3>
       <p>Use local recordings without an AI connection, or connect to your private assistant.</p>
       {invoke&&<form className="studio-ai-inline" onSubmit={e=>{e.preventDefault();const value=code;setCode("");dispatch({type:"login",code:value});}}><input type="password" aria-label="Private access code" autoComplete="off" value={code} maxLength={256} onChange={e=>setCode(e.target.value)} required placeholder="Private access code"/><button className="studio-ai-primary" disabled={busy||!code.trim()}>Connect</button></form>}
@@ -179,7 +183,8 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
         {!differentEpisode&&<StudioAiProductionPanel state={{...state,analysis:state.analysis?.id===selectedEpisode?.id?state.analysis:undefined}} busy={busy||state.pending} act={dispatch} ask={ask} selectResult={selectResult}/>}
       </div>
       {status&&<div className="studio-ai-status" role={error||state.error?"alert":"status"}><span>{status}</span>{waiting&&<button type="button" disabled={busy} onClick={()=>{if(monitoring)setMonitoring(false);else{setMonitoring(true);dispatch(state.pending?{type:"poll"}:{type:"execution"});}}}>{monitoring?"Pause updates":"Check status"}</button>}</div>}
-      <form className="studio-ai-composer" onSubmit={e=>{e.preventDefault();if(canSend)dispatch({type:"send",message,indexable,...(uploadId?{uploadId}:resultId?{resultId}:selectedEpisode&&useEpisode?{episodeId:selectedEpisode.id}:{})});}}>
+      {state.cameraDirectionAvailable&&<StudioAiDirectionOptions value={direction} onChange={setDirection} busy={locked} maxSeconds={state.maxSourceSeconds}/>}
+      <form className="studio-ai-composer" onSubmit={e=>{e.preventDefault();if(canSend)dispatch({type:"send",message:outgoing,indexable,...(uploadId?{uploadId}:resultId?{resultId}:selectedEpisode&&useEpisode?{episodeId:selectedEpisode.id}:{})});}}>
         <textarea ref={composer} aria-label="Message" rows={1} value={message} maxLength={4000} onChange={e=>setMessage(e.target.value)} placeholder={embedded?"Ask about this episode…":"What do you want to create?"} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();if(canSend)e.currentTarget.form?.requestSubmit();}}}/>
         <div className="studio-ai-composer-footer">{uploadId?<button type="button" disabled={locked} onClick={()=>setUploadId(undefined)}>Attached audio · clear</button>:resultId?<button type="button" disabled={locked} onClick={()=>setResultId(undefined)}>Selected edit · clear</button>:selectedEpisode&&<label className="studio-ai-checkbox studio-ai-context"><input type="checkbox" checked={useEpisode} onChange={e=>setUseEpisode(e.target.checked)} disabled={locked}/>Use {selectedEpisode.title}</label>}<details className="studio-ai-composer-options"><summary aria-label="Message options" title="Message options">⋯</summary><label className="studio-ai-checkbox"><input type="checkbox" checked={!indexable} disabled={locked} onChange={e=>setIndexable(!e.target.checked)}/>Exclude next message from historical recall</label></details><button className="studio-ai-primary studio-ai-send" type="submit" aria-label="Send message" disabled={!canSend}>↑</button></div>
       </form>
