@@ -7,7 +7,7 @@ export type EngineeringInferencePolicy={
  historical_attempts:number; historical_limit:number; count_is_admission_blocker:boolean;
  usage_history_preserved:true; spending_and_rate_limits_apply:true; requester_identity_unchanged:true;
 };
-export type StudioPolicyState={conversationAvailable:boolean;mediaAvailable:boolean;relationship:"own_grant"|"authorized_engineering_sponsorship"|"legacy"|"unknown";engineering?:EngineeringInferencePolicy;reason:string};
+export type StudioPolicyState={conversationAvailable:boolean;mediaAvailable:boolean;mediaPaused?:boolean;relationship:"own_grant"|"authorized_engineering_sponsorship"|"legacy"|"unknown";engineering?:EngineeringInferencePolicy;reason:string};
 const obj=(v:unknown):Record<string,unknown>=>v&&typeof v==="object"&&!Array.isArray(v)?v as Record<string,unknown>:{};
 const bounded=(v:unknown):v is string=>typeof v==="string"&&v.length>0&&v.length<=512;
 const nonnegative=(v:unknown):v is number=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=0;
@@ -27,8 +27,9 @@ export function deriveStudioPolicy(capabilities:unknown,policy:unknown,now=Date.
  const conversationAvailable=open&&chat?.available!==false&&chat?.enabled!==false&&!engineeringBlocked&&relationship!=="unknown"&&(relationship!=="authorized_engineering_sponsorship"||engineeringActive);
  const own=relationship==="own_grant"||relationship==="legacy";
  const activeGrant=grant.state==="approved"&&typeof grant.expires_at==="string"&&Date.parse(grant.expires_at)>now;
- const mediaAvailable=open&&own&&activeGrant&&!engineeringBlocked&&grant.assistant_execution_available!==false&&p.assistant_execution_available!==false&&caps.assistant_execution_available!==false;
- return {conversationAvailable,mediaAvailable,relationship,engineering,reason:!open?"Server processing window is closed.":engineeringBlocked?"Engineering authorization unavailable or expired.":relationship==="authorized_engineering_sponsorship"?"Engineering sponsorship permits conversation only; cloud media needs an owner grant.":!mediaAvailable?"Cloud media admission unavailable; read-only results and local tools are independent.":"Server admission still applies to every request."};
+ const mediaPaused=obj(p.media_execution_pause).active===true||caps.media_execution_paused===true;
+ const mediaAvailable=!mediaPaused&&open&&own&&activeGrant&&!engineeringBlocked&&grant.assistant_execution_available!==false&&p.assistant_execution_available!==false&&caps.assistant_execution_available!==false;
+ return {conversationAvailable,mediaAvailable,mediaPaused,relationship,engineering,reason:mediaPaused?"AI media execution is paused. Discussion and reversible local draft proposals remain available.":!open?"Server processing window is closed.":engineeringBlocked?"Engineering authorization unavailable or expired.":relationship==="authorized_engineering_sponsorship"?"Engineering sponsorship permits conversation only; cloud media needs an owner grant.":!mediaAvailable?"Cloud media admission unavailable; read-only results and local tools are independent.":"Server admission still applies to every request."};
 }
 /** Honor Retry-After even when longer than 120 seconds. Chunk very long timers. */
 export function retryDeadline(header:string|null,now=Date.now()){

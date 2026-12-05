@@ -1,3 +1,4 @@
+import type {LocalContextOptions,LocalEpisodeAck,SharedCapability} from "./studio-ai-local-context";
 /** Narrow desktop adapter for the existing WhatAboutIt AI gateway. Exact-plan approval only. */
 import type { AiEpisode, AiEpisodeAnalysis, AiPlan, AiExecution, AiJob, AiPreference } from "./studio-ai-production";
 import type { AiChatSummary, AiHistoryTurn, AiMemorySettings, AiResultReference } from "./studio-ai-history";
@@ -12,6 +13,7 @@ import type {StudioPolicyState} from "./studio-ai-policy";
 export type StudioAiMessage = { role: "user" | "assistant"; text: string; producer?: ProducerExtras; turnId?:string };
 export type StudioAiSnapshot = {
   signedIn: boolean;
+  localEpisode?:LocalEpisodeAck;localAnswer?:string;localCanonicalPending?:boolean;sharedCapabilities?:SharedCapability[];
   localModelPending?:boolean;
   available: boolean;
   mediaAvailable?:boolean;
@@ -69,6 +71,9 @@ export type StudioAiSnapshot = {
   reelProgress?:{phase:"preparing"|"rendering"|"validating";progress:number};
 };
 export type StudioAiCommand =
+  | {type:"local-episode-register";episodeId:string;expectedIdentity:string;options:LocalContextOptions}
+  | {type:"local-episode-send";episodeId:string;expectedIdentity:string;question:string}
+  | {type:"local-episode-remove";action:"delete"|"revoke"}
   | { type: "status" | "refresh" | "poll" | "new" | "logout" }
   | { type: "login"; code: string }
   | { type: "send"; message: string; episodeId?: string; indexable?:boolean; resultId?:string;uploadId?:string }

@@ -1,0 +1,316 @@
+{
+  "origin": "Actual authenticated Sprint37 Qwen proposals on synthetic registered sources; no personal dialogue/credentials",
+  "draft": {
+    "schema_version": "whataboutit.studio-draft.v1",
+    "episode_id": "sprint37-final-local",
+    "source_revision": "source-2",
+    "draft_revision": "5",
+    "timebase": {
+      "numerator": 1,
+      "denominator": 90000
+    },
+    "duration_ticks": 1800000,
+    "assets": [
+      {
+        "asset_id": "host-cam",
+        "kind": "video",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 123,
+        "source_revision": "version-1",
+        "clock": {
+          "offset_ticks": 0,
+          "numerator": 1,
+          "denominator": 1
+        },
+        "availability": "verified-local"
+      },
+      {
+        "asset_id": "guest-cam",
+        "kind": "video",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 123,
+        "source_revision": "version-1",
+        "clock": {
+          "offset_ticks": 0,
+          "numerator": 1,
+          "denominator": 1
+        },
+        "availability": "verified-local"
+      },
+      {
+        "asset_id": "wide",
+        "kind": "video",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 123,
+        "source_revision": "version-1",
+        "clock": {
+          "offset_ticks": 0,
+          "numerator": 1,
+          "denominator": 1
+        },
+        "availability": "verified-local"
+      },
+      {
+        "asset_id": "host-mic",
+        "kind": "audio",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 123,
+        "source_revision": "version-1",
+        "clock": {
+          "offset_ticks": 0,
+          "numerator": 1,
+          "denominator": 1
+        },
+        "availability": "verified-local"
+      },
+      {
+        "asset_id": "guest-mic",
+        "kind": "audio",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "bytes": 123,
+        "source_revision": "version-1",
+        "clock": {
+          "offset_ticks": 0,
+          "numerator": 1,
+          "denominator": 1
+        },
+        "availability": "verified-local"
+      }
+    ],
+    "mappings": {
+      "speaker_cameras": {
+        "Morgan": "host-cam",
+        "Guest": "guest-cam"
+      },
+      "speaker_microphones": {
+        "Morgan": "host-mic",
+        "Guest": "guest-mic"
+      },
+      "wide_camera": "wide",
+      "provenance": "Synthetic fixture, not real camera observations"
+    },
+    "available_capabilities": [
+      "camera",
+      "caption",
+      "microphone-gain",
+      "brightness",
+      "cut"
+    ],
+    "recording_state": "idle",
+    "resources": {
+      "free_bytes": 10000000000,
+      "memory_bytes": 1000000000,
+      "export_available": true
+    }
+  },
+  "plans": [
+    {
+      "schema_version": "whataboutit.studio-editing-plan.v1",
+      "episode_id": "sprint37-final-local",
+      "source_revision": "source-2",
+      "expected_draft_revision": "5",
+      "effective_production": {
+        "schema_version": 1,
+        "composition_policy": "professional-v1",
+        "face_preservation": {
+          "identity_required": true,
+          "generative_restoration": false,
+          "reshape_faces": false,
+          "beautify_skin": false,
+          "replace_faces": false,
+          "appearance_changes": false
+        },
+        "editing": {
+          "profile": "natural-podcast",
+          "remove_fillers": false,
+          "reduce_silence": false,
+          "minimum_silence_seconds": 2.5,
+          "retained_pause_seconds": 0.8,
+          "minimum_confidence": 0.85,
+          "max_removed_fraction": 0.2
+        },
+        "visual_enhancement": "none",
+        "reference_camera": null,
+        "caption_preset": "whataboutit-ivory-pink-v2",
+        "preset": "natural-podcast",
+        "audio_profile": {
+          "normalize_loudness": false,
+          "mode": "speaker-priority",
+          "inactive_gain": 0.7,
+          "transition_seconds": 0.2
+        },
+        "reviewed_subjects": {},
+        "profile": "standard-podcast",
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "camera_map": {
+          "Morgan": "host-cam",
+          "Guest": "guest-cam"
+        },
+        "microphone_map": {
+          "host-mic": "Morgan",
+          "guest-mic": "Guest"
+        },
+        "auto_camera_map": false,
+        "wide_camera": "wide",
+        "detection_fps": 2,
+        "framing": {
+          "schema_version": 1,
+          "aspect": "16:9",
+          "eye_line": 0.36,
+          "headroom": 0.06,
+          "caption_safe": 0.18,
+          "dead_zone": 0.08,
+          "sustain_seconds": 0.5,
+          "hold_seconds": 1.2,
+          "max_pan_velocity": 0.08,
+          "max_pan_acceleration": 0.16,
+          "max_zoom_velocity": 0,
+          "min_zoom": 1,
+          "max_zoom": 1,
+          "zoom": 1,
+          "minimum_quality": 0.6,
+          "association_distance": 0.25
+        },
+        "direction": {
+          "minimum_shot_seconds": 3.2,
+          "sustained_speech_seconds": 0.6,
+          "switch_hysteresis_seconds": 0.4,
+          "silence_wide_seconds": 3,
+          "maximum_cuts_per_minute": 8,
+          "minimum_mapping_confidence": 0.7,
+          "lookahead_seconds": 1.2,
+          "acknowledgment_seconds": 0.65,
+          "allow_reactions": false,
+          "policy_revision": "conversation-v2",
+          "wide_preference": "more",
+          "overlap_sustain_seconds": 0.8,
+          "maximum_wrong_speaker_hold_seconds": 1.2,
+          "reaction_max_seconds": 2,
+          "semantic_context": true,
+          "exchange_policy": "supported-rapid-turns-v1"
+        },
+        "stabilization": false,
+        "color_correction": false,
+        "animated_zoom": false
+      },
+      "operations": [
+        {
+          "kind": "microphone-gain",
+          "start_ticks": 0,
+          "end_ticks": 1800000,
+          "gain": 1.25,
+          "asset_id": "guest-mic",
+          "reason": "User explicitly requested only guest microphone set to linear gain 1.25.",
+          "evidence_reference": "guest-mic"
+        }
+      ],
+      "approval_required": true
+    },
+    {
+      "schema_version": "whataboutit.studio-editing-plan.v1",
+      "episode_id": "sprint37-final-local",
+      "source_revision": "source-2",
+      "expected_draft_revision": "5",
+      "effective_production": {
+        "schema_version": 1,
+        "composition_policy": "professional-v1",
+        "face_preservation": {
+          "identity_required": true,
+          "generative_restoration": false,
+          "reshape_faces": false,
+          "beautify_skin": false,
+          "replace_faces": false,
+          "appearance_changes": false
+        },
+        "editing": {
+          "profile": "natural-podcast",
+          "remove_fillers": false,
+          "reduce_silence": false,
+          "minimum_silence_seconds": 2.5,
+          "retained_pause_seconds": 0.8,
+          "minimum_confidence": 0.85,
+          "max_removed_fraction": 0.2
+        },
+        "visual_enhancement": "none",
+        "reference_camera": null,
+        "caption_preset": "whataboutit-ivory-pink-v2",
+        "preset": "natural-podcast",
+        "audio_profile": {
+          "normalize_loudness": false,
+          "mode": "speaker-priority",
+          "inactive_gain": 0.7,
+          "transition_seconds": 0.2
+        },
+        "reviewed_subjects": {},
+        "profile": "standard-podcast",
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "camera_map": {
+          "Morgan": "host-cam",
+          "Guest": "guest-cam"
+        },
+        "microphone_map": {
+          "host-mic": "Morgan",
+          "guest-mic": "Guest"
+        },
+        "auto_camera_map": false,
+        "wide_camera": "wide",
+        "detection_fps": 2,
+        "framing": {
+          "schema_version": 1,
+          "aspect": "16:9",
+          "eye_line": 0.36,
+          "headroom": 0.06,
+          "caption_safe": 0.18,
+          "dead_zone": 0.08,
+          "sustain_seconds": 0.5,
+          "hold_seconds": 1.2,
+          "max_pan_velocity": 0.08,
+          "max_pan_acceleration": 0.16,
+          "max_zoom_velocity": 0,
+          "min_zoom": 1,
+          "max_zoom": 1,
+          "zoom": 1,
+          "minimum_quality": 0.6,
+          "association_distance": 0.25
+        },
+        "direction": {
+          "minimum_shot_seconds": 3.2,
+          "sustained_speech_seconds": 0.6,
+          "switch_hysteresis_seconds": 0.4,
+          "silence_wide_seconds": 3,
+          "maximum_cuts_per_minute": 8,
+          "minimum_mapping_confidence": 0.7,
+          "lookahead_seconds": 1.2,
+          "acknowledgment_seconds": 0.65,
+          "allow_reactions": false,
+          "policy_revision": "conversation-v2",
+          "wide_preference": "more",
+          "overlap_sustain_seconds": 0.8,
+          "maximum_wrong_speaker_hold_seconds": 1.2,
+          "reaction_max_seconds": 2,
+          "semantic_context": true,
+          "exchange_policy": "supported-rapid-turns-v1"
+        },
+        "stabilization": false,
+        "color_correction": false,
+        "animated_zoom": false
+      },
+      "operations": [
+        {
+          "kind": "camera",
+          "asset_id": "wide",
+          "layout": "wide",
+          "start_ticks": 0,
+          "end_ticks": 900000,
+          "reason": "Morgan requested both participants on the mapped wide camera from source zero through ten seconds while preserving all other settings.",
+          "evidence_reference": "wide"
+        }
+      ],
+      "approval_required": true
+    }
+  ]
+}

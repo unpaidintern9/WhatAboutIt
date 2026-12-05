@@ -1,0 +1,5 @@
+import{describe,it,expect}from'vitest';import fixture from './fixtures/studio-ai-sprint37-qwen-plans.json';import{makeStudioPlan,canonicalPlanJson,stableJson}from'./studio-ai-v26';import type{StudioDraft}from'./studio-ai-v26-types';import{parseSharedCapabilities}from'./studio-ai-local-context';
+describe('actual retained Qwen proposals and current native adapter',()=>{
+ it('preserves exact structured gain and camera plans without model citation substitutions',()=>{for(const plan of fixture.plans){const native=makeStudioPlan(fixture.draft as StudioDraft,plan.operations).plan;expect(stableJson(native)).toBe(stableJson(plan));expect(canonicalPlanJson(native)).toBe(stableJson(native));}});
+ it('shows real cloud descriptors without promoting a visible model to local execution',()=>{expect(parseSharedCapabilities({tool_contract:{tools:[{tool_id:'whataboutit.video-upscale',status:'BLOCKED_IDENTITY_ACCEPTANCE',available:false,enabled:false}]}})[0]).toMatchObject({available:false,enabled:false,execution:'cloud',status:'BLOCKED_IDENTITY_ACCEPTANCE'});expect(parseSharedCapabilities({})).toEqual([]);});
+});
