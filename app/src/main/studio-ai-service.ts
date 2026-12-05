@@ -1,7 +1,9 @@
+import {StudioLocalBridge,StudioGatewayError} from "./studio-ai-local-bridge";
+import {parseSharedCapabilities,type SharedCapability} from "../shared/studio-ai-local-context";
 import { ipcMain, session, shell, type Session, type WebContents } from "electron";
 import { randomUUID } from "node:crypto";
 import { AI_GATEWAY, aiContext, validAiReference, validStudioEpisode, type StudioAiCommand, type StudioAiMessage, type StudioAiSnapshot } from "../shared/studio-ai";
-import { mediaWorkStatus } from "./media-work-scheduler";
+import { mediaWorkStatus,onCapturePriorityChange } from "./media-work-scheduler";
 import {StudioAiUpload} from "./studio-ai-upload";
 import {LocalStudio26Session} from "./studio-ai-local-v26";
 import type {LocalModelContext} from "../shared/studio-ai-model-suggestions";
@@ -28,6 +30,10 @@ const safeMessage = (error: unknown) => error instanceof Error ? error.message :
 type Pending = { text: string; key: string; context: ReturnType<typeof aiContext>; conversation?: string; previous?: string; turn?: string; source?: { id: string; revision: string };upload?:UploadPin;result?:UploadPin };
 type LocalModelPending={episodeId:string;expected:string;owner:string;sourceRevision:string;context:LocalModelContext;key:string;expiresAt:number;conversation?:string;turn?:string};
 class DesktopAi {
+  private localBridge:StudioLocalBridge;
+  private sharedCapabilities:SharedCapability[]=[];
+  private priorityAbort=new AbortController();
+  private unwatchPriority:()=>void;
   private localModel?:LocalModelPending;
   private rank?:{episodeId:string;identity:string;owner:string;context:ReelRankContext;key:string;expiresAt:number;conversation?:string;turn?:string};
   private ranked?:{episodeId:string;identity:string;eligibleCount:number;sampledCount:number;choices:ReelRankChoice[]};
@@ -93,10 +99,10 @@ class DesktopAi {
   private checkpointCursors=new Set<string>();
   private local26:LocalStudio26Session;
   private reel:StudioReelSession;
-  constructor(contents:WebContents){this.local26=new LocalStudio26Session(contents,()=>reviewInventories.get(contents.id),this.lifetime.signal);this.reel=new StudioReelSession(contents,()=>reviewInventories.get(contents.id),this.lifetime.signal); }
-  private async localOwner(){const account=await this.request("/auth/me");if(!hexId(account.project_id)||account.project_id!==this.account.project_id)throw new Error("Current authenticated owner project changed.");return account.project_id;}
+  constructor(contents:WebContents){this.local26=new LocalStudio26Session(contents,()=>reviewInventories.get(contents.id),this.lifetime.signal);this.reel=new StudioReelSession(contents,()=>reviewInventories.get(contents.id),this.lifetime.signal);this.localBridge=new StudioLocalBridge((p,b)=>this.request(p,b),this.local26,()=>this.localOwner(),()=>{const w=mediaWorkStatus();if(w.capturing||w.finalizing)throw Error("Finish recording and finalization first.");});this.unwatchPriority=onCapturePriorityChange(active=>{if(active){this.priorityAbort.abort();this.local26.clear();}else this.priorityAbort=new AbortController();}); }
+  private async localOwner(){const account=await this.request("/auth/me");if(!studioId(account.project_id)||account.project_id!==this.account.project_id||typeof account.owner_scope!=="string"||!/^web_[a-f0-9]{64}$/.test(account.owner_scope))throw new Error("Current authenticated owner project changed or the owner contract is unavailable.");this.account.owner_scope=account.owner_scope;return account.owner_scope;}
   snapshot(): StudioAiSnapshot {
-    return { signedIn: this.signedIn, available: this.available, mediaAvailable:this.mediaAvailable, policyState:this.policyState, messages: [...this.messages], conversationId: this.conversation, recent: [...this.recent], pending: !!this.pending, notice: this.notice, plan: this.plan, accountScope: hexId(this.account.project_id) ? this.account.project_id : undefined, episodes: this.episodes, nextCursor: this.nextCursor, analysis: this.analysis, execution: this.execution, job: this.job, preferences: this.preferences, approvalPending: !!this.approval && !this.execution, executionRef: this.approval?.id, chats:this.chats,chatsCursor:this.chatsCursor,history:this.history,historyCursor:this.historyCursor,restoredEpisodeId:this.restoredEpisodeId,memory:this.memory,memorySources:this.memorySources,resultRefs:this.resultRefs,maxApprovalUsd:this.limit,error:this.error,retryAfterMs:retryDelay(this.retryNotBefore),editorial:this.editorial,quality:this.quality,continuationReady:!!this.continuation,playback:this.playback&&this.playback.expiresAt>Date.now()?this.playback:undefined,knowledge:this.knowledge,knowledgeMatches:this.matches,knowledgeText:this.knowledgeText,capabilities:this.capabilities,selectedResult:this.selectedResult,upload:this.uploadClient.snapshot(),transcript:this.transcript,editingContractReady:this.editingContractReady,cameraDirectionAvailable:this.cameraDirectionAvailable,maxSourceSeconds:this.maxSourceSeconds,checkpoints:this.checkpoints,localModelPending:!!this.localModel,reelRankPending:!!this.rank,reelRanking:this.ranked,...this.local26.snapshot(),...this.reel.snapshot() };
+    return { signedIn: this.signedIn, available: this.available, mediaAvailable:this.mediaAvailable, policyState:this.policyState, messages: [...this.messages], conversationId: this.conversation, recent: [...this.recent], pending: !!this.pending||!!this.localBridge.snapshot().localCanonicalPending, notice: this.notice, plan: this.plan, accountScope: typeof this.account.owner_scope==="string" ? this.account.owner_scope : undefined, episodes: this.episodes, nextCursor: this.nextCursor, analysis: this.analysis, execution: this.execution, job: this.job, preferences: this.preferences, approvalPending: !!this.approval && !this.execution, executionRef: this.approval?.id, chats:this.chats,chatsCursor:this.chatsCursor,history:this.history,historyCursor:this.historyCursor,restoredEpisodeId:this.restoredEpisodeId,memory:this.memory,memorySources:this.memorySources,resultRefs:this.resultRefs,maxApprovalUsd:this.limit,error:this.error,retryAfterMs:retryDelay(this.retryNotBefore),editorial:this.editorial,quality:this.quality,continuationReady:!!this.continuation,playback:this.playback&&this.playback.expiresAt>Date.now()?this.playback:undefined,knowledge:this.knowledge,knowledgeMatches:this.matches,knowledgeText:this.knowledgeText,capabilities:this.capabilities,selectedResult:this.selectedResult,upload:this.uploadClient.snapshot(),transcript:this.transcript,editingContractReady:this.editingContractReady,cameraDirectionAvailable:this.cameraDirectionAvailable,maxSourceSeconds:this.maxSourceSeconds,checkpoints:this.checkpoints,localModelPending:!!this.localModel||!!this.localBridge.snapshot().localCanonicalPending,sharedCapabilities:this.sharedCapabilities,...this.localBridge.snapshot(),reelRankPending:!!this.rank,reelRanking:this.ranked,...this.local26.snapshot(),...this.reel.snapshot() };
   }
   private async call(path: string, body?: Json, auth = true): Promise<Json> {
     if (this.disposed) throw new Error("Studio window closed.");
@@ -105,7 +111,7 @@ class DesktopAi {
     if (auth && this.token) headers.authorization = "Bearer " + this.token;
     let response: Response;
     try {
-      response = await this.transport.fetch(AI_GATEWAY + path, { method: body ? "POST" : "GET", headers, body: body ? JSON.stringify(body) : undefined, credentials: "include", redirect: "error", cache: "no-store", signal: AbortSignal.any([AbortSignal.timeout(15000),this.lifetime.signal]) });
+      response = await this.transport.fetch(AI_GATEWAY + path, { method: body ? "POST" : "GET", headers, body: body ? JSON.stringify(body) : undefined, credentials: "include", redirect: "error", cache: "no-store", signal: AbortSignal.any([AbortSignal.timeout(15000),this.lifetime.signal,this.priorityAbort.signal]) });
     } catch { throw new Error("AI connection unavailable. Existing Studio tools still work offline."); }
     if (this.disposed) throw new Error("Studio window closed.");
     if (response.status === 401) { this.token = ""; this.expires = 0; this.signedIn = false; this.available = false; this.resetConversation(); this.clearAccount(); this.recent = []; throw new Error("AI sign-in expired or access was denied. Sign in again."); }
@@ -113,7 +119,7 @@ class DesktopAi {
       if(response.status===429||response.status===503){
         this.retryNotBefore=Math.max(this.retryNotBefore,retryDeadline(response.headers.get("retry-after")));
       }
-      throw new Error("AI gateway returned HTTP " + response.status + ". Check status before retrying.");
+      throw new StudioGatewayError(response.status);
     }
     if (Number(response.headers.get("content-length") ?? 0) > 2000000) throw new Error("AI response exceeded its size limit.");
     const raw = await response.text();
@@ -132,7 +138,7 @@ class DesktopAi {
     return this.call(path, body);
   }
   private resetConversation() { this.messages = []; this.conversation = undefined; this.previous = undefined; this.pending = undefined; this.plan = undefined; this.planSource = undefined; this.approval = undefined; this.execution = undefined; this.job = undefined; this.history=[];this.historyCursor=undefined;this.restoredEpisodeId=undefined;this.memorySources=[];this.resultRefs=[];this.editorial=undefined;this.quality=undefined;this.continuation=undefined;this.playback=undefined;this.followedContinuations.clear();this.selectedResult=undefined;this.planUpload=undefined;this.planResult=undefined;this.jobPin=undefined; }
-  private clearAccount() { this.account = {}; this.limit = 0; this.mediaAvailable=false;this.policyState=undefined; this.episodes = undefined; this.nextCursor = undefined; this.analysis = undefined; this.preferences = undefined; this.chats=undefined;this.chatsCursor=undefined;this.chatQuery="";this.chatArchived=false;this.memory=undefined;this.knowledge=undefined;this.matches=undefined;this.knowledgeText=undefined;this.capabilities=[];this.uploadClient.clear();this.analysisSource=undefined;this.transcript=undefined;this.localModel=undefined;this.rank=undefined;this.ranked=undefined;this.local26.clear();this.reel.clear();this.editingContractReady=false;this.cameraDirectionAvailable=false;this.maxSourceSeconds=90;this.checkpoints=undefined;this.checkpointCursors.clear(); }
+  private clearAccount() { this.localBridge.clear();this.local26.resetScope();this.sharedCapabilities=[];this.account = {}; this.limit = 0; this.mediaAvailable=false;this.policyState=undefined; this.episodes = undefined; this.nextCursor = undefined; this.analysis = undefined; this.preferences = undefined; this.chats=undefined;this.chatsCursor=undefined;this.chatQuery="";this.chatArchived=false;this.memory=undefined;this.knowledge=undefined;this.matches=undefined;this.knowledgeText=undefined;this.capabilities=[];this.uploadClient.clear();this.analysisSource=undefined;this.transcript=undefined;this.localModel=undefined;this.rank=undefined;this.ranked=undefined;this.local26.clear();this.reel.clear();this.editingContractReady=false;this.cameraDirectionAvailable=false;this.maxSourceSeconds=90;this.checkpoints=undefined;this.checkpointCursors.clear(); }
   private assertIdle() { if (this.pending || (this.execution && !terminalExecution(this.execution.status)) || (this.approval && !this.execution)) throw new Error("Check the pending request or production run before continuing."); }
   private async readChats(query:string,archived:boolean,cursor?:string) {
     const page=parseChatList(await this.request("/v1/conversations?"+new URLSearchParams({q:query,cursor:cursor??"",archived:String(archived),limit:"20"})));
@@ -171,7 +177,7 @@ class DesktopAi {
   }
   private async refreshPolicy() {
     this.available=false;this.mediaAvailable=false;this.limit=0;this.policyState=undefined;
-    const caps=await this.request("/v1/capabilities");
+    const caps=await this.request("/v1/capabilities");this.sharedCapabilities=parseSharedCapabilities(caps);
     const policy=await this.request("/v1/operating-policy");
     this.policyState=deriveStudioPolicy(caps,policy);
     this.available=this.policyState.conversationAvailable;this.mediaAvailable=this.policyState.mediaAvailable;
@@ -179,6 +185,7 @@ class DesktopAi {
     this.capabilities=Object.entries(obj(caps.production_presets)).filter(([,v])=>typeof obj(v).label==="string").map(([,v])=>str(obj(v).label)).slice(0,20);
     this.limit = this.mediaAvailable?approvalLimit(this.account,policy):0;
   }
+  private syncLocalDelivery(){const d=this.localBridge.takeDelivery();if(!d)return;this.messages.push({role:"user",text:d.question,turnId:d.turn},{role:"assistant",text:d.message,turnId:d.turn});this.conversation=d.conversation;this.previous=d.turn;this.remember(d.conversation);this.plan=undefined;this.planSource=undefined;this.planResult=undefined;this.planUpload=undefined;this.job=undefined;this.approval=undefined;this.execution=undefined;}
   private async manifest(id: string) {
     if (!validStudioEpisode(id)) throw new Error("Invalid Studio episode.");
     const m = await this.request("/v1/studio/episodes/" + encodeURIComponent(id) + "/manifest");
@@ -210,7 +217,7 @@ class DesktopAi {
   }
   private remember(id: string) { this.recent = [id,...this.recent.filter(x=>x!==id)].slice(0,30); }
   async dispose() {
-    this.disposed = true; this.lifetime.abort(); this.token = ""; this.signedIn = false; this.available = false; this.resetConversation(); this.clearAccount(); this.recent = [];
+    this.disposed = true;this.unwatchPriority(); this.lifetime.abort(); this.token = ""; this.signedIn = false; this.available = false; this.resetConversation(); this.clearAccount(); this.recent = [];
     await this.transport.clearStorageData({ storages: ["cookies"] }).catch(()=>undefined);
   }
   async run(command: StudioAiCommand): Promise<StudioAiSnapshot> {
@@ -224,6 +231,7 @@ class DesktopAi {
         const work = mediaWorkStatus();
         if (work.capturing > 0 || work.finalizing > 0) throw new Error("Finish recording and saving before using cloud AI.");
       }
+      if(["reel-prepare","reel-render","reel-batch-prepare","reel-batch-render"].includes(command.type)){await this.refreshPolicy();if(this.policyState?.mediaPaused!==false||!this.mediaAvailable)throw Error("AI media processing is paused or unavailable. Existing recording, manual editing and non-AI exports remain independent.");}
       switch (command.type) {
         case "login": {
           if (typeof command.code !== "string" || !command.code.trim() || command.code.length > 256) throw new Error("Enter your private access code.");
@@ -244,7 +252,7 @@ class DesktopAi {
         }
         case "new": {
           this.assertIdle();
-          this.resetConversation(); this.notice = "New conversation."; break;
+          this.localBridge.resetDiscussion();this.resetConversation(); this.notice = "New conversation."; break;
         }
         case "send": {
           this.assertIdle();
@@ -253,6 +261,7 @@ class DesktopAi {
           await this.refreshPolicy();
           if (!this.available) throw new Error("AI processing is currently unavailable.");
           if(command.indexable!==undefined&&typeof command.indexable!=="boolean")throw new Error("Invalid memory selection.");
+          if(this.localBridge.snapshot().localEpisode&&command.episodeId===undefined&&command.uploadId===undefined&&command.resultId===undefined){await this.localBridge.startCurrent(command.message);this.syncLocalDelivery();this.notice=this.localBridge.snapshot().localAnswer??"Registered local episode request pending.";break;}
           let uploadPin:UploadPin|undefined,resultPin:UploadPin|undefined;
           if(command.uploadId!==undefined){if(command.resultId!==undefined||command.episodeId!==undefined||!jobId(command.uploadId))throw new Error("Select one source.");uploadPin=await this.uploadClient.verify(command.uploadId);}
           if(command.resultId!==undefined){if(!jobId(command.resultId)||command.episodeId!==undefined)throw new Error("Select one source.");await this.readJob(command.resultId);if(this.job?.status!=="succeeded"||(!this.job.mediaVerified&&!this.messages.some(m=>m.producer?.artifacts.some(a=>a.jobId===command.resultId))))throw new Error("The selected completed result is not verified.");resultPin=this.jobPin;}
@@ -277,7 +286,7 @@ class DesktopAi {
           this.plan = undefined; this.approval=undefined; this.execution=undefined; this.job=undefined;this.memorySources=[];this.editorial=undefined;this.quality=undefined;this.continuation=undefined;
           await this.advance(); break;
         }
-        case "poll": { if (this.pending) await this.advance(); break; }
+        case "poll": {if(this.localBridge.snapshot().localCanonicalPending){await this.localBridge.poll();this.syncLocalDelivery();this.notice=this.localBridge.snapshot().localAnswer??"Local request pending.";}else if (this.pending) await this.advance(); break; }
         case "reopen": {
           this.assertIdle();
           await this.readHistory(ref(command.conversationId));break;
@@ -433,6 +442,19 @@ class DesktopAi {
           if(!this.editingContractReady)throw new Error("Shared editing contract unavailable or incompatible.");
           this.notice="Shared editing contract loaded. Local operations require independent approval.";break;
         }
+        case "local-episode-register": {
+          if(!validStudioEpisode(command.episodeId)||!studioId(this.account.project_id))throw Error("Current local project unavailable.");
+          await this.refreshPolicy();if(!this.available)throw Error("Shared conversation admission is closed.");
+          this.assertIdle();await this.localBridge.register(command.episodeId,command.expectedIdentity,this.account.project_id,command.options);this.resetConversation();
+          this.notice="Local episode evidence registered; original recordings remain on-device.";break;
+        }
+        case "local-episode-send": {
+          if(this.localModel)throw Error("Finish the older selected-text suggestion first.");
+          await this.refreshPolicy();if(!this.available)throw Error("Shared conversation admission is closed.");
+          await this.localBridge.start(command.episodeId,command.expectedIdentity,command.question);this.syncLocalDelivery();
+          this.notice=this.localBridge.snapshot().localAnswer??"Local episode request pending. Check its status without resubmitting.";break;
+        }
+        case "local-episode-remove": {if(command.action!=="delete"&&command.action!=="revoke")throw Error("Invalid local context action.");await this.localBridge.remove(command.action);this.notice=this.localBridge.snapshot().localAnswer??"Local evidence removed.";break;}
         case "local-model-start": {
           if(this.localModel)throw Error("Check or discard the previous local suggestion first.");
           if(!validStudioEpisode(command.episodeId)||typeof command.expectedIdentity!=="string"||typeof command.question!=="string")throw Error("Invalid local AI request.");
@@ -446,8 +468,8 @@ class DesktopAi {
           this.localModel={episodeId:command.episodeId,expected:command.expectedIdentity,owner,sourceRevision:prepared.sourceRevision,context:prepared.context,key:randomUUID(),expiresAt:Date.now()+15*60*1000};
           await this.advanceLocalModel();break;
         }
-        case "local-model-poll": {await this.advanceLocalModel();break;}
-        case "local-model-discard": {this.localModel=undefined;this.local26.clear();this.notice="Local suggestion discarded. A previously submitted conversation may remain saved on the server.";break;}
+        case "local-model-poll": {if(this.localBridge.snapshot().localCanonicalPending){await this.localBridge.poll();this.syncLocalDelivery();this.notice=this.localBridge.snapshot().localAnswer??"Local request still processing.";}else await this.advanceLocalModel();break;}
+        case "local-model-discard": {this.localBridge.discard();this.localModel=undefined;this.local26.clear();this.notice="Local suggestion discarded. A previously submitted conversation may remain saved on the server.";break;}
         case "local-plan-prepare": {
           if(this.localModel)throw Error("Finish or discard the pending shared AI suggestion first.");
           if(typeof command.allowQuantization!=="boolean"||!validStudioEpisode(command.episodeId))throw new Error("Invalid local editing request.");
@@ -460,7 +482,7 @@ class DesktopAi {
         case "local-plan-approve": {
           const owner=await this.localOwner();
           if(!digest(command.hash)||!jobId(command.id))throw new Error("Invalid plan approval reference.");
-          await this.local26.approve(command.id,command.hash,owner);
+          await this.localBridge.validateCurrent();await this.local26.approve(command.id,command.hash,owner);
           // Reconfirm owner session before returning a local apply handoff.
           if(await this.localOwner()!==owner){this.local26.clear();throw new Error("Owner session changed.");}
           this.notice="Local proposal reverified. The editor must still compare its live draft and use the existing save queue.";break;
@@ -639,7 +661,7 @@ export function installStudioAiIpc() {
   ipcMain.handle("studio-ai:command", async (event, command: StudioAiCommand) => {
     const url = event.senderFrame?.url ?? "";
     if (!trusted.has(event.sender.id) || event.senderFrame !== event.sender.mainFrame || !(url.startsWith("file:") && /\/renderer\/index\.html(?:[?#]|$)/.test(url) || /^http:\/\/127\.0\.0\.1:5173(?:\/|$)/.test(url))) throw new Error("AI is available only inside the Studio window.");
-    if (!command || typeof command !== "object" || !["status","refresh","poll","new","logout","login","send","reopen","episodes","analyze","preferences","approve","execution","control","clip","job","preview","chats","history-more","history-change","memory","memory-change","prepared","continuation","job-control","turn-details","knowledge-list","knowledge-search","knowledge-read","knowledge-save","knowledge-delete","upload-choose","upload-begin","upload-next","upload-abort","transcript-page","editing-contract","local-model-start","local-model-poll","local-model-discard","local-plan-prepare","local-plan-approve","local-plan-confirm-save","local-plan-clear","checkpoints","reel-prepare","reel-render","reel-batch-prepare","reel-batch-render","reel-rank-start","reel-rank-poll","reel-rank-discard","reel-cancel","reel-open","reel-history"].includes(command.type)) throw new Error("Invalid AI command.");
+    if (!command || typeof command !== "object" || !["status","refresh","poll","new","logout","login","send","reopen","episodes","analyze","preferences","approve","execution","control","clip","job","preview","chats","history-more","history-change","memory","memory-change","prepared","continuation","job-control","turn-details","knowledge-list","knowledge-search","knowledge-read","knowledge-save","knowledge-delete","upload-choose","upload-begin","upload-next","upload-abort","transcript-page","editing-contract","local-episode-register","local-episode-send","local-episode-remove","local-model-start","local-model-poll","local-model-discard","local-plan-prepare","local-plan-approve","local-plan-confirm-save","local-plan-clear","checkpoints","reel-prepare","reel-render","reel-batch-prepare","reel-batch-render","reel-rank-start","reel-rank-poll","reel-rank-discard","reel-cancel","reel-open","reel-history"].includes(command.type)) throw new Error("Invalid AI command.");
     let client = windows.get(event.sender.id);
     if (!client) { client = new DesktopAi(event.sender); windows.set(event.sender.id,client); }
     return client.run(command);

@@ -1,3 +1,3 @@
-# Canonical Studio contract — Sprint 27
+# Canonical Studio contract — Sprint37
 
-Unmodified runtime modules from the checksum-verified cumulative backend package, source `c00fee00c169506ef50c00773182614ab4a6e149`. App-local TypeScript declarations adapt their public signatures only. Integrity is enforced by the build/verify script; these are vendored upstream source, not a new editing engine. Camera/framing dependencies are present for canonical profile validation; their presence does not establish live diarization or face detection.
+Unmodified runtime modules and exact dependency closure from checksum-verified cumulative package SHA256 37a5b2b219c244722d362ae31b5e6e54a56008cb6f731f152fa68d64af1dfb15. App-local declarations adapt type imports only. Existing directory name preserves import compatibility. These are validators and profiles, not a second editor. Media, neural, stabilization and desktop professional acceptance remain separate.
