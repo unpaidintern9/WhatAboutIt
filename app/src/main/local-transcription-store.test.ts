@@ -1,3 +1,8 @@
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import ffmpeg from "@ffmpeg-installer/ffmpeg";
 import { describe, expect, it } from "vitest";
 import { createTranscriptionAudioArguments, LOCAL_WHISPER_MODEL, LOCAL_WHISPER_RUNTIME, LOCAL_WHISPER_RUNTIME_FILES } from "./local-transcription-store";
 
@@ -15,6 +20,21 @@ describe("local transcription setup", () => {
     expect(createTranscriptionAudioArguments(["morgan.m4a"], "episode.wav")).toEqual([
       "-y", "-i", "morgan.m4a", "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "episode.wav"
     ]);
+  });
+
+  it("decodes a real two-microphone mix with Studio's bundled FFmpeg", async () => {
+    const folder = await mkdtemp(path.join(tmpdir(), "Studio mic mix "));
+    try {
+      const mic = path.join(folder, "microphone.flac");
+      const output = path.join(folder, "episode.wav");
+      execFileSync(ffmpeg.path, ["-v", "error", "-f", "lavfi", "-i", "sine=duration=0.2", mic], {windowsHide:true});
+      execFileSync(ffmpeg.path, ["-v", "error", ...createTranscriptionAudioArguments([mic, mic], output)], {windowsHide:true});
+      const wav = await readFile(output);
+      expect(wav.toString("ascii", 0, 4)).toBe("RIFF");
+      expect(wav.byteLength).toBeGreaterThan(6000);
+    } finally {
+      await rm(folder, {recursive:true, force:true});
+    }
   });
 
   it("mixes all microphone tracks so guests are not left out", () => {

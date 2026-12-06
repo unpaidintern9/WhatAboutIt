@@ -31,9 +31,11 @@ declare global {
       openEpisodeFolder?: (episodeId: string) => Promise<string>;
       openEpisodeLibraryFolder?: () => Promise<string>;
       chooseLocalEpisodeFolder?: () => Promise<EpisodeMetadata | undefined>;
+      openCloudEpisodeLibrary?: () => Promise<void>;
+      getCloudEpisodeMedia?: (episodeId: string) => Promise<import("../shared/collaboration").CloudEpisodeMedia>;
       listCloudEpisodes?: () => Promise<CloudEpisodeSummary[]>;
       uploadEpisodeToCloud?: (episodeId: string, selection?: CollaborationUploadSelection) => Promise<CollaborationSyncResult>;
-      downloadCloudEpisode?: (episodeId: string) => Promise<{ episode: EpisodeMetadata; sync: CollaborationSyncResult }>;
+      downloadCloudEpisode?: (episodeId: string, reviewOnly?: boolean) => Promise<{ episode: EpisodeMetadata; sync: CollaborationSyncResult }>;
       cancelCloudTransfer?: (operationId: string) => Promise<boolean>;
       onCloudTransferProgress?: (listener: (progress: CollaborationTransferProgress) => void) => () => void;
       getSettings: () => Promise<StudioSettings>;
@@ -78,6 +80,9 @@ declare global {
       onExportProgress?: (listener: (job: ExportJob) => void) => () => void;
       getMediaToolsStatus: () => Promise<MediaToolsStatus>;
       cancelExport: (episodeId: string, job: ExportJob) => Promise<ExportJob>;
+      rateSavedSocialClip?: (episodeId:string,folder:string,rating:"more"|"less"|null) => Promise<void>;
+      listSavedSocialClips?: (episodeId:string)=>Promise<import("../shared/export").SavedSocialClip[]>;
+      renameSavedSocialClip?: (episodeId:string,folder:string,title:string)=>Promise<string>;
       openExportFolder: (episodeId: string, outputFolder?: string) => Promise<string>;
       createDiagnosticsBundle: (input: DiagnosticsBundleRequest) => Promise<DiagnosticsBundleResult>;
       getLiveLogInfo?: () => Promise<LiveLogInfo>;

@@ -10,3 +10,12 @@ export function preferredAudioFile(folder: string, name: string) {
   }
   return path.join(folder, "Audio", `${base}.m4a`);
 }
+
+/** Canonical local review files are a fallback only for review, editing and transcription. */
+export function localEditingSource(folder: string, assetId: string, original: string) {
+  if (existsSync(original)) return original;
+  if (!/^(?:program|camera-[123]|(?:morgan|guest|extra)-mic|mic-[4-8])$/.test(assetId)) return original;
+  const extension = assetId === "program" || assetId.startsWith("camera-") ? "mp4" : "m4a";
+  const proxy = path.join(folder, "Session", "Proxies", assetId + "-review." + extension);
+  return existsSync(proxy) ? proxy : original;
+}

@@ -41,6 +41,16 @@ describe("audio activity analysis", () => {
     expect(segments[1].startMs).toBe(2000);
   });
 
+  it("holds the shot through bleed and isolated interruptions", () => {
+    const readings = [[-20,-20,-35,-25,-35,-35],[-23,-23,-15,-25,-10,-10]].map((volumes,i)=>({
+      source:{cameraTrackId:"camera"+i,microphoneTrackId:"mic"+i},
+      levels:volumes.map((db,t)=>({db,timestampMs:500*t}))
+    }));
+    const segments=deriveActivitySegments(readings,500,4);
+    expect(segments.map(s=>s.cameraTrackId)).toEqual(["camera1"]);
+    expect(deriveActivitySegments(readings.map(r=>({...r,levels:r.levels.map(l=>({...l,db:-60}))})),500,4)).toEqual([]);
+  });
+
   it("parses complete silence ranges from ffmpeg output", () => {
     expect(parseSilenceSegments(["[silencedetect] silence_start: 4.2", "[silencedetect] silence_end: 7.6 | silence_duration: 3.4", "[silencedetect] silence_start: 15", "[silencedetect] silence_end: 17.5 | silence_duration: 2.5"].join("\n"))).toEqual([
       { startMs: 4200, endMs: 7600 },

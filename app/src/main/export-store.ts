@@ -1,6 +1,15 @@
+import { readReelExamples, reelExampleKey, writeReelExample } from "./reel-preference-store";
+import { applyRatedFinish, type ReelRating } from "../shared/reel-preference";
+import { detectPortraitPosition } from "./studio-ai-face-detector";
+import { captionWithSpeaker, speakerAt, type MicrophoneLevels } from "../shared/local-transcription";
+import { pictureFilters } from "../shared/studio-picture-treatment";
+import { escapeReelFilterPath, reelAss } from "../shared/studio-ai-reel";
 import { createEditorInterchange, type InterchangeSource } from "../shared/editor-interchange";
-import { compatibleVideoArgs, detectVideoEncoder } from "./video-encoder";
-import { preferredAudioFile } from "./audio-source";
+import { compatibleVideoArgs, detectVideoEncoder, portraitHardwareArgs } from "./video-encoder";
+import { durableJson } from "./durable-file";
+import type { SavedSocialClip } from "../shared/export";
+import { deriveActivitySegments, parseRmsLevels } from "./audio-activity-analysis";
+import { preferredAudioFile, localEditingSource } from "./audio-source";
 import { microphoneSlots } from "../shared/audio-tracks";
 import path from "node:path";
 import fs from "node:fs/promises";
@@ -12,7 +21,7 @@ import { compactTimelineDraftForPersistence, isTimelineTrackAvailableAt, resolve
 import type { CameraSlotKey, MicrophoneSlotKey } from "../shared/types";
 import type { ReviewMediaTreatmentPreview } from "../shared/review-media";
 import { createAudioTreatment } from "./audio-treatment-filters";
-import { completeExportJob, createExportJob, createExportSummary, failExportJob, cancelExportJob } from "../shared/export";
+import { validClipSubtitles, completeExportJob, createExportJob, createExportSummary, failExportJob, cancelExportJob } from "../shared/export";
 import { getEpisodesRoot } from "./config-service";
 import { detectMediaTools, getMediaDurationMs, requireMediaTools, runFfmpeg, runFfmpegWithProgress, runFfprobe, validatePlayableMedia } from "./ffmpeg-tools";
 import { logger } from "./logger";
@@ -56,7 +65,8 @@ async function nextAvailableDirectoryPath(parentFolder: string, name: string) {
 async function requestExportFolder(request: ExportRequest) {
   const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
   if (request.type !== "editor-handoff") {
-    return nextAvailableDirectoryPath(exportFolder(request.episodeId), `${timestamp} ${request.type}`);
+    const label = request.type === "social-clip-placeholder" ? "Social Clip" : request.type;
+    return nextAvailableDirectoryPath(exportFolder(request.episodeId), timestamp + " " + label);
   }
   if (!request.destinationFolderPath) throw new Error("Choose where to save the editor handoff package.");
   return nextAvailableDirectoryPath(request.destinationFolderPath,
@@ -92,11 +102,11 @@ async function writeExportArtifacts(job: ExportJob) {
   );
 }
 
-async function hasProgramRecording(episodeId: string) {
-  return Boolean(await findProgramRecording(episodeId));
+async function hasProgramRecording(episodeId: string, allowReviewCopy = false) {
+  return Boolean(await findProgramRecording(episodeId, allowReviewCopy));
 }
 
-async function findProgramRecording(episodeId: string) {
+async function findProgramRecording(episodeId: string, allowReviewCopy = false) {
   const originals = await loadImportedOriginalPaths(episodeId);
   try {
     await fs.access(path.join(episodeFolder(episodeId), "Session", "program-from-camera-1.json"));
@@ -105,7 +115,8 @@ async function findProgramRecording(episodeId: string) {
     // A recorded Program file is preferred unless Camera 1 created the fallback.
   }
   try {
-    const recording = path.join(programFolder(episodeId), "program.webm");
+    const original = path.join(programFolder(episodeId), "program.webm");
+    const recording = allowReviewCopy ? localEditingSource(episodeFolder(episodeId),"program",original) : original;
     await fs.access(recording);
     return recording;
   } catch {
@@ -137,7 +148,11 @@ async function hasEnoughSpaceForExport(folder: string, sourceFile: string, reque
     const availableBytes = Number(volume.bavail) * Number(volume.bsize);
     const sourceBytes = (await fs.stat(sourceFile)).size;
     const seconds = Math.max(1, durationMs / 1000);
-    const primaryEstimate = request.type === "audio-only"
+    const selection=request.draft.selection;
+    const clipSeconds=selection?.endTimestampMs===undefined?seconds:Math.min(seconds, Math.max(1, (selection.endTimestampMs-selection.timestampMs)/1000));
+    const primaryEstimate = request.type === "social-clip-placeholder"
+      ? clipSeconds * (request.portrait4k ? 5_000_000 : 2_000_000) * (request.masteringMode === "measured" ? 2 : 1)
+      : request.type === "audio-only"
       ? seconds * 48_000
       : request.type === "archive-master"
         ? Math.max(sourceBytes * 2.5, seconds * 5_000_000)
@@ -299,7 +314,12 @@ async function renderDraftExport(input: {
   onProgress: (progress: number) => void;
 }) {
   const { request } = input;
-  const inputArgs = ["-y", "-fflags", "+genpts", "-i", input.sourceFile];
+  const selection = request.type === "social-clip-placeholder" ? request.draft.selection : undefined;
+  // Preserve source-clock edit expressions while avoiding decoding the entire interview before a short clip.
+  const seekable = !!selection?.endTimestampMs && request.draft.tracks.every(track => !track.syncOffsetMs);
+  const seekMs = seekable ? Math.max(0, selection!.timestampMs - 2000) : 0;
+  const readWindow = seekable ? ["-ss", seconds(seekMs), "-t", seconds(selection!.endTimestampMs! - seekMs + 1000)] : [];
+  const inputArgs = ["-y", ...(seekable ? ["-copyts", "-start_at_zero"] : []), "-fflags", "+genpts", ...readWindow, "-i", input.sourceFile];
   const cameraInputs: DraftInput[] = [];
   const audioInputs: DraftInput[] = [];
   const originalSources = await loadImportedOriginalPaths(request.episodeId);
@@ -307,12 +327,12 @@ async function renderDraftExport(input: {
 
   for (const track of request.draft.tracks) {
     if (!track.sourceAssetId) continue;
-    const filePath = sourcePathForTrack(request.episodeId, track, originalSources);
+    const filePath = sourcePathForTrack(request.episodeId, track, originalSources, request.type !== "archive-master" && request.type !== "editor-handoff");
     if (!filePath || !(await fileExists(filePath))) continue;
     if (track.kind === "camera" && track.includedInProgram) cameraInputs.push({ track, filePath, inputIndex });
     if (track.kind === "microphone") audioInputs.push({ track, filePath, inputIndex });
     if (track.kind !== "camera" && track.kind !== "microphone") continue;
-    inputArgs.push("-i", filePath);
+    inputArgs.push(...readWindow, "-i", filePath);
     inputIndex += 1;
   }
 
@@ -328,6 +348,8 @@ async function renderDraftExport(input: {
   if (!hasDraftDecisions) return false;
 
   const filters: string[] = [];
+  const captionCues=request.type === "social-clip-placeholder" && request.burnSocialCaptions ? exportCaptionCues(request) : [];
+  const captionPath=captionCues.length ? path.join(path.dirname(input.outputPath), ".captions-"+randomUUID()+".ass") : undefined;
   const selectedClipRange = request.type === "social-clip-placeholder" && request.draft.selection?.endTimestampMs !== undefined
     ? { startMs: request.draft.selection.timestampMs, endMs: request.draft.selection.endTimestampMs }
     : undefined;
@@ -354,7 +376,8 @@ async function renderDraftExport(input: {
   const editedDurationMs = keepRanges.reduce((total, range) => total + range.endMs - range.startMs, 0);
   const cameraByTrack = new Map(cameraInputs.map((item) => [item.track.id, item]));
   const programTrack = request.draft.tracks.find((track) => track.id === "program");
-  const size = outputSize(request.qualityPreset, request.type);
+  const portrait4k = request.type === "social-clip-placeholder" && request.portrait4k === true;
+  const size = portrait4k ? { width:2160, height:3840 } : outputSize(request.qualityPreset, request.type);
 
   if (request.type !== "audio-only") {
     const segments = keepRanges.map((range) => {
@@ -367,13 +390,20 @@ async function renderDraftExport(input: {
       const syncOffsetMs = chosenTrack?.syncOffsetMs ?? 0;
       const focusX = (((chosenTrack?.positionX ?? 0) + 100) / 200).toFixed(3);
       const focusY = (((chosenTrack?.positionY ?? 0) + 100) / 200).toFixed(3);
-      const cropFilter = request.type === "social-clip-placeholder"
+      // Crop before the 4K resize so only on-screen source pixels are sharpened and scaled.
+      const detailTrack={...chosenTrack,sharpness:Math.min(100,(chosenTrack?.sharpness??0)+30)};
+      const zoom=Math.max(1,(chosenTrack?.zoom??100)/100);
+      const cropFilter = portrait4k
+        ? [`crop=w='min(iw,ih*9/16/sar)':h='min(ih,iw*sar*16/9)':x=(iw-ow)*${focusX}:y=(ih-oh)*${focusY}`,
+           ...(zoom>1?[`crop=iw/${zoom}:ih/${zoom}`]:[]), ...pictureFilters(detailTrack),
+           "scale=2160:3840:flags=lanczos+accurate_rnd"].join(",")
+        : request.type === "social-clip-placeholder"
         ? `scale=${size.width}:${size.height}:force_original_aspect_ratio=increase,crop=${size.width}:${size.height}:(iw-ow)*${focusX}:(ih-oh)*${focusY}`
         : chosenTrack?.cropMode === "fill"
           ? `scale=${size.width}:${size.height}:force_original_aspect_ratio=increase,crop=${size.width}:${size.height}`
         : `scale=${size.width}:${size.height}:force_original_aspect_ratio=decrease,pad=${size.width}:${size.height}:(ow-iw)/2:(oh-ih)/2`;
-      const pictureFilters = createVideoTreatment(request.type === "social-clip-placeholder" && chosenTrack ? { ...chosenTrack, positionX: 0, positionY: 0 } : chosenTrack, size);
-      return { range, chosen, chosenTrack, syncOffsetMs, cropFilter, pictureFilters };
+      const treatment = portrait4k ? "" : createVideoTreatment(request.type === "social-clip-placeholder" && chosenTrack ? { ...chosenTrack, positionX: 0, positionY: 0 } : chosenTrack, size);
+      return { range, chosen, chosenTrack, syncOffsetMs, cropFilter, pictureFilters:treatment };
     });
     if (segments.length === 0) throw new Error("The draft removed every video section.");
 
@@ -388,10 +418,16 @@ async function renderDraftExport(input: {
       return Math.max(0, Math.min(requested, segment.range.startMs + segment.syncOffsetMs));
     });
     const outputParts: string[] = [];
+    // Preserve the exact subject scale and horizontal crop. Only the newly revealed
+    // strip at the very bottom is extended; subtitles are applied after framing.
+    const headroom = request.type === "social-clip-placeholder" && Number.isFinite(request.headroomReduction)
+      ? Math.round(size.height * Math.min(6,Math.max(0,request.headroomReduction!)) / 200) * 2 : 0;
+    const verticalShift = headroom
+      ? `crop=iw:ih-${headroom}:0:${headroom},pad=iw:ih+${headroom}:0:0,fillborders=bottom=${headroom}:mode=mirror,` : "";
     const addVideoSlice = (segment: (typeof segments)[number], startMs: number, endMs: number, label: string) => {
       filters.push(
         `[${segment.chosen}:v:0]trim=start=${seconds(startMs + segment.syncOffsetMs)}:end=${seconds(endMs + segment.syncOffsetMs)},setpts=PTS-STARTPTS,` +
-        `${segment.cropFilter},${segment.pictureFilters}setsar=1,fps=30[${label}]`
+        `${segment.cropFilter},${segment.pictureFilters}${verticalShift}setsar=1,fps=30,trim=duration=${seconds(endMs-startMs)},setpts=PTS-STARTPTS[${label}]`
       );
     };
     for (const [index, segment] of segments.entries()) {
@@ -428,7 +464,7 @@ async function renderDraftExport(input: {
       const nextLabel = index === titleOverlays.length - 1 ? "vout" : `draftvtitle${index}`;
       const y = title.position === "center" ? "(h-text_h)/2" : "h-text_h-h*0.18";
       filters.push(
-        `[${currentVideoLabel}]drawtext=text='${escapeDrawText(title.text)}':expansion=none:fontcolor=white:fontsize=${title.size}:` +
+        `[${currentVideoLabel}]drawtext=text='${escapeDrawText(title.text)}':expansion=none:fontcolor=white:fontsize=${title.size * (portrait4k ? 2 : 1)}:` +
         `box=1:boxcolor=black@0.38:boxborderw=18:x=(w-text_w)/2:y=${y}:enable='between(t,${startSeconds},${endSeconds})'[${nextLabel}]`
       );
       currentVideoLabel = nextLabel;
@@ -470,24 +506,117 @@ async function renderDraftExport(input: {
     ? `${audioLabels[0]}${loudnessFinish}[aout]`
     : `${audioLabels.join("")}amix=inputs=${audioLabels.length}:duration=longest,alimiter=limit=0.95,${loudnessFinish}[aout]`);
 
-  const mapArgs = request.type === "audio-only" ? ["-map", "[aout]"] : ["-map", "[vout]", "-map", "[aout]"];
+  if(captionPath)filters.push("[vout]ass=filename="+escapeReelFilterPath(captionPath)+"[captioned]");
+  const mapArgs = request.type === "audio-only" ? ["-map", "[aout]"] : ["-map", captionPath?"[captioned]":"[vout]", "-map", "[aout]"];
   const containerArgs = input.outputPath.endsWith(".mp4") ? ["-movflags", "+faststart"] : [];
-  await runFfmpegWithProgress(
-    [...inputArgs, "-filter_complex", filters.join(";"), ...mapArgs, ...qualityArgs(request.type, request.qualityPreset, false), "-t", seconds(editedDurationMs), ...containerArgs, input.outputPath],
-    { durationMs: input.durationMs, signal: input.signal, onProgress: input.onProgress }
-  );
+  try {
+    if(captionPath){
+      const safeCues=captionCues.map(cue=>({...cue,text:cue.text.replace(/[{}\\]/g, character=>({"{" :"｛","}":"｝","\\":"＼"})[character]??character)}));
+      await fs.writeFile(captionPath,reelAss(safeCues,"compact"),"utf8");
+    }
+    const quality = qualityArgs(request.type, request.qualityPreset, false);
+    const hardware = portrait4k && request.qualityPreset === "high" ? await portraitHardwareArgs() : undefined;
+    const software = [...quality, ...(portrait4k ? ["-threads:v","4","-preset","fast","-x264-params","rc-lookahead=12"] : [])];
+    const encode = (codec: string[]) => runFfmpegWithProgress([
+      ...inputArgs, ...(portrait4k ? ["-filter_complex_threads","2"] : []), "-filter_complex", filters.join(";"),
+      ...mapArgs, ...codec, "-t", seconds(editedDurationMs), ...containerArgs, input.outputPath
+    ], { durationMs: editedDurationMs, signal: input.signal, onProgress: input.onProgress });
+    if (hardware) {
+      try {
+        await encode(["-r", "30", ...hardware, ...quality.slice(quality.indexOf("-ar"))]);
+      } catch (error) {
+        if (input.signal.aborted) throw error;
+        await logger.warning("ExportService", "Portrait hardware encode failed. Retrying in software.");
+        await encode(software);
+      }
+    } else {
+      await encode(software);
+    }
+  } finally {
+    if(captionPath)await fs.rm(captionPath,{force:true}).catch(()=>undefined);
+  }
   return true;
 }
 
-function sourcePathForTrack(episodeId: string, track: TimelineTrack, originalSources: Awaited<ReturnType<typeof loadImportedOriginalPaths>> = {}) {
+function sourcePathForTrack(episodeId: string, track: TimelineTrack, originalSources: Awaited<ReturnType<typeof loadImportedOriginalPaths>> = {}, allowReviewCopy = false) {
   const original = track.sourceAssetId ? originalSources[track.sourceAssetId as keyof typeof originalSources] : undefined;
   if (original) return original;
   if (track.kind === "camera" && /^camera-[123]$/.test(track.sourceAssetId ?? "")) {
-    return path.join(episodeFolder(episodeId), "Cameras", `${track.sourceAssetId}.webm`);
+    const native = path.join(episodeFolder(episodeId), "Cameras", `${track.sourceAssetId}.webm`);
+    return allowReviewCopy ? localEditingSource(episodeFolder(episodeId),track.sourceAssetId!,native) : native;
   }
   const audioFiles: Record<string, string> = Object.fromEntries(microphoneSlots.map(({ assetId }) => [assetId, `${assetId}.m4a`]));
   const audioFile = track.sourceAssetId ? audioFiles[track.sourceAssetId] : undefined;
-  return audioFile ? preferredAudioFile(episodeFolder(episodeId), audioFile) : undefined;
+  if (!audioFile) return undefined;
+  const native = preferredAudioFile(episodeFolder(episodeId), audioFile);
+  return allowReviewCopy ? localEditingSource(episodeFolder(episodeId),track.sourceAssetId!,native) : native;
+}
+
+class SpeakerEvidenceMissing extends Error {}
+
+async function analyzeClipSpeakers(request: ExportRequest, signal: AbortSignal): Promise<ExportRequest> {
+  const routes = request.speakerRoutes ?? [];
+  const range = request.draft.selection;
+  if (!range?.endTimestampMs || (routes.length>0 && routes.length < 2) || routes.length > 3 ||
+      new Set(routes.map(r => r.cameraId)).size !== routes.length ||
+      new Set(routes.map(r => r.microphoneId)).size !== routes.length) throw new SpeakerEvidenceMissing();
+  const originals = await loadImportedOriginalPaths(request.episodeId);
+  const startMs = range.timestampMs;
+  const duration = range.endTimestampMs - startMs;
+  const names=request.captionSpeakers??{};
+  const eligible=request.draft.tracks.filter(t=>t.kind==="microphone" && t.includedInProgram && !t.muted);
+  const ids=eligible.filter(t=>routes.some(route=>route.microphoneId===t.id) || typeof names[t.id]==="string").map(t=>t.id);
+  if(routes.some(route=>!ids.includes(route.microphoneId)))throw new SpeakerEvidenceMissing();
+  const readings = await Promise.all(ids.map(async microphoneId => {
+    const cameraId=routes.find(route=>route.microphoneId===microphoneId)?.cameraId;
+    const mic = request.draft.tracks.find(t => t.id === microphoneId && t.kind === "microphone" && t.includedInProgram && !t.muted);
+    const camera = request.draft.tracks.find(t => t.id === cameraId && t.kind === "camera" && t.includedInProgram);
+    const audioFile = mic && sourcePathForTrack(request.episodeId, mic, originals,true);
+    const videoFile = camera && sourcePathForTrack(request.episodeId, camera, originals,true);
+    if (!audioFile || !await fileExists(audioFile) || (cameraId && (!videoFile || !await fileExists(videoFile)))) {
+      if(cameraId)throw new SpeakerEvidenceMissing();
+      return {source:{cameraTrackId:"",microphoneTrackId:microphoneId},levels:[]};
+    }
+    const offsetStart = startMs + (mic?.syncOffsetMs ?? 0);
+    const sourceStart = Math.max(0, offsetStart);
+    const delay = sourceStart - offsetStart;
+    const levels: {timestampMs:number; db:number}[] = [];
+    for (let elapsed = delay; elapsed < duration; elapsed += 60000) {
+      signal.throwIfAborted();
+      const result = await runFfmpeg(["-nostats", "-loglevel", "verbose", "-ss", seconds(sourceStart + elapsed - delay),
+        "-i", audioFile, "-t", seconds(Math.min(60000, duration - elapsed)), "-af", "aresample=16000,asetnsamples=n=1600,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level", "-f", "null", "-"], undefined, signal);
+      levels.push(...parseRmsLevels(result.stderr).map((db,index) => ({ db, timestampMs: elapsed + index * 100 })));
+    }
+    return { source: { cameraTrackId: cameraId??"", microphoneTrackId: microphoneId }, levels };
+  }));
+  let draft=request.draft;
+  if(routes.length){
+    const segments=deriveActivitySegments(readings.filter(r=>r.source.cameraTrackId),200,3).filter(s=>s.startMs<duration);
+    if(!segments.length)throw new SpeakerEvidenceMissing();
+    draft={...draft,cameraDecisions:segments.map((s,i)=>({id:"clip-speaker-"+i,startMs:startMs+(i?s.startMs:0),cameraTrackId:s.cameraTrackId,source:"auto",reason:"Speaker activity on "+s.microphoneTrackId}))};
+  }
+  if(!request.captionSpeakers)return {...request,draft};
+  // Attribute on the source clock, even when the camera is showing a listener.
+  const mics:MicrophoneLevels[]=readings.filter(r=>r.levels.length>0).map(r=>{
+    const label=names[r.source.microphoneTrackId];
+    const db:number[]=[];
+    for(const l of r.levels)db[Math.floor(l.timestampMs/100)]=l.db;
+    return {name:typeof label==="string"?label.trim().slice(0,40):"",db};
+  });
+  if(mics.length<2)return {...request,draft};
+  const edits=editsForTrack(draft.editLog,"program");
+  const keeps=createVideoRanges(draft.durationMs,edits,[]).map(r=>({startMs:Math.max(startMs,r.startMs),endMs:Math.min(range.endTimestampMs!,r.endMs)})).filter(r=>r.endMs>r.startMs);
+  let outputOffset=0;
+  const clock=keeps.map(r=>{const entry={...r,outputStart:outputOffset,outputEnd:outputOffset+r.endMs-r.startMs};outputOffset=entry.outputEnd;return entry;});
+  const subs=exportCaptionCues(request).map(cue=>{
+    // Existing explicit attribution may come from reviewed transcript or imported subtitles.
+    if(/^[^\r\n—]{1,40} — /.test(cue.text))return cue;
+    const spans=clock.filter(k=>k.outputEnd>cue.startMs && k.outputStart<cue.endMs);
+    const speakers=spans.map(k=>speakerAt(k.startMs-startMs+Math.max(0,cue.startMs-k.outputStart),k.startMs-startMs+Math.min(k.outputEnd,cue.endMs)-k.outputStart,mics));
+    const speaker=speakers[0];
+    return speaker && speakers.every(s=>s===speaker) ? {...cue,text:captionWithSpeaker({...cue,speaker})} : cue;
+  });
+  return {...request,draft,...(subs.length?{socialSubtitles:subs}:{})};
 }
 
 function editsForTrack(edits: TimelineEditOperation[], trackId: string) {
@@ -528,7 +657,7 @@ export async function renderTrackTreatmentPreview(input: { episodeId: string; dr
   const track = input.draft.tracks.find((candidate) => candidate.id === input.trackId);
   if (!track || (track.kind !== "camera" && track.kind !== "microphone")) throw new Error("Choose a camera or microphone track to preview its effects.");
   const originals = await loadImportedOriginalPaths(input.episodeId);
-  const sourceFile = sourcePathForTrack(input.episodeId, track, originals);
+  const sourceFile = sourcePathForTrack(input.episodeId, track, originals,true);
   if (!sourceFile || !(await fileExists(sourceFile))) throw new Error(`${track.label} does not have a media file to preview.`);
   const sourceDurationMs = await getMediaDurationMs(sourceFile);
   const startMs = Math.max(0, Math.min(sourceDurationMs - 500, input.timestampMs - 2000));
@@ -641,11 +770,6 @@ function createLimiterFilter(track: TimelineTrack | undefined) {
 }
 
 function createVideoTreatment(track: TimelineTrack | undefined, size: { width: number; height: number }) {
-  const brightness = ((track?.brightness ?? 0) / 100).toFixed(2);
-  const contrast = ((track?.contrast ?? 100) / 100).toFixed(2);
-  const saturation = ((track?.saturation ?? 100) / 100).toFixed(2);
-  const temperature = ((track?.temperature ?? 0) * 0.0015).toFixed(3);
-  const tint = ((track?.tint ?? 0) * 0.001).toFixed(3);
   const zoom = (track?.zoom ?? 100) / 100;
   const scaledWidth = Math.max(size.width, Math.round(size.width * zoom));
   const scaledHeight = Math.max(size.height, Math.round(size.height * zoom));
@@ -653,14 +777,8 @@ function createVideoTreatment(track: TimelineTrack | undefined, size: { width: n
   const y = (((track?.positionY ?? 0) + 100) / 200).toFixed(3);
   const filters = [
     `scale=${scaledWidth}:${scaledHeight},crop=${size.width}:${size.height}:(iw-ow)*${x}:(ih-oh)*${y}`,
-    `eq=brightness=${brightness}:contrast=${contrast}:saturation=${saturation}`
+    ...pictureFilters(track)
   ];
-  if (track?.temperature || track?.tint) filters.push(`colorbalance=rm=${temperature}:bm=${(-Number(temperature)).toFixed(3)}:gm=${tint}`);
-  if ((track?.denoise ?? 0) > 0) {
-    const strength = ((track?.denoise ?? 0) / 25).toFixed(2);
-    filters.push(`hqdn3d=${strength}:${strength}:${(Number(strength) * 1.5).toFixed(2)}:${(Number(strength) * 1.5).toFixed(2)}`);
-  }
-  if ((track?.sharpness ?? 0) > 0) filters.push(`unsharp=5:5:${((track?.sharpness ?? 0) * 0.015).toFixed(2)}:5:5:0`);
   return `${filters.join(",")},`;
 }
 
@@ -756,7 +874,7 @@ export function getCodecSafeTruePeakTarget(targetTp: number, type: ExportRequest
   return type === "archive-master" ? clamped : Math.max(-4.5, clamped - 1.5);
 }
 
-function createCaptionSidecar(request: ExportRequest) {
+function exportCaptionCues(request: ExportRequest) {
   const selection = request.type === "social-clip-placeholder" && request.draft.selection?.endTimestampMs !== undefined
     ? { startMs: request.draft.selection.timestampMs, endMs: request.draft.selection.endTimestampMs }
     : undefined;
@@ -771,6 +889,11 @@ function createCaptionSidecar(request: ExportRequest) {
   ];
   const ranges = createVideoRanges(request.draft.durationMs, edits, []);
   const cues: Array<{ startMs: number; endMs: number; text: string }> = [];
+  if (selection && request.socialSubtitles) {
+    const duration = ranges.reduce((total,r)=>total+r.endMs-r.startMs,0);
+    if (!validClipSubtitles(request.socialSubtitles, duration)) throw new Error("Clip subtitles extend beyond the edited video or have overlapping times.");
+    return request.socialSubtitles;
+  }
   let outputOffsetMs = 0;
   for (const range of ranges) {
     for (const cue of request.draft.captions) {
@@ -780,11 +903,16 @@ function createCaptionSidecar(request: ExportRequest) {
       cues.push({
         startMs: outputOffsetMs + startMs - range.startMs,
         endMs: outputOffsetMs + endMs - range.startMs,
-        text: cue.text.trim()
+        text: captionWithSpeaker(cue).trim()
       });
     }
     outputOffsetMs += range.endMs - range.startMs;
   }
+  return cues;
+}
+
+function createCaptionSidecar(request: ExportRequest) {
+  const cues=exportCaptionCues(request);
   const format = (milliseconds: number) => {
     const total = Math.max(0, Math.round(milliseconds));
     const hours = Math.floor(total / 3_600_000);
@@ -977,7 +1105,7 @@ async function createEditorSourceFiles(
       ? ["-map", "0:a:0", "-ar", "48000", "-c:a", "pcm_s24le"]
       : request.editorVideoPreset === "prores"
         ? ["-map", "0:v:0", "-map", "0:a:0?", "-c:v", "prores_ks", "-profile:v", "2", "-pix_fmt", "yuv422p10le", "-ar", "48000", "-c:a", "pcm_s24le"]
-        : ["-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-pix_fmt", "yuv420p", ...compatibleVideoArgs(encoder), "-g", "30", "-ar", "48000", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"];
+        : ["-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-pix_fmt", "yuv420p", ...compatibleVideoArgs(encoder), ...(encoder === "h264_qsv" ? ["-bf", "0"] : []), "-g", "30", "-ar", "48000", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"];
     const encode = (args: string[]) => runFfmpegWithProgress(
       ["-y", "-fflags", "+genpts", "-i", item.sourceFile, ...(kind === "video" ? ["-vsync", "0"] : []), ...args, outputPath],
       { durationMs, signal, onProgress: (progress) => updateRunningJob(running, start + (progress / 100) * width, `Preparing ${item.label} for outside editors`, report) }
@@ -1154,7 +1282,8 @@ async function createExportUnlocked(request: ExportRequest, report?: ExportProgr
     return failed;
   }
 
-  const canExport = request.practice || (await hasProgramRecording(request.episodeId));
+  const allowReviewCopy = request.type !== "archive-master" && request.type !== "editor-handoff";
+  const canExport = request.practice || (await hasProgramRecording(request.episodeId, allowReviewCopy));
   if (!canExport) {
     const failed = failExportJob(running, "recording-missing");
     await writeExportArtifacts(failed);
@@ -1163,12 +1292,14 @@ async function createExportUnlocked(request: ExportRequest, report?: ExportProgr
     return failed;
   }
 
-  const reservedOutput = await nextAvailableExportPath(folder, outputFileName(request.type));
+  const clipTitle = request.type === "social-clip-placeholder" && typeof request.clipTitle === "string" ? request.clipTitle.trim().slice(0,80) : "";
+  const clipBase = clipTitle ? safeFileName(clipTitle).replace(/[. ]+$/g,"").replace(/^(con|prn|nul|aux|com[1-9]|lpt[1-9])(?=\.|$)/i,"Clip-$1") : "";
+  const reservedOutput = await nextAvailableExportPath(folder, clipBase ? clipBase + ".mp4" : outputFileName(request.type));
   const fileName = reservedOutput.fileName;
   const outputPath = reservedOutput.outputPath;
   await fs.mkdir(path.dirname(outputPath), { recursive: true });
   const tools = await requireMediaTools();
-  const sourceFile = request.practice ? await createPracticeSource(request.episodeId) : await findProgramRecording(request.episodeId);
+  const sourceFile = request.practice ? await createPracticeSource(request.episodeId) : await findProgramRecording(request.episodeId, allowReviewCopy);
   if (!sourceFile) {
     const failed = failExportJob(running, "recording-missing");
     await writeExportArtifacts(failed);
@@ -1187,6 +1318,33 @@ async function createExportUnlocked(request: ExportRequest, report?: ExportProgr
       await writeExportArtifacts(failed);
       report?.(failed);
       return failed;
+    }
+    if (request.type === "social-clip-placeholder" && request.aiRankedPassage) {
+      request = {...request,draft:applyRatedFinish(request.draft,[...(await readReelExamples()).values()])};
+    }
+    if (request.type === "social-clip-placeholder" && (request.speakerRoutes?.length || request.captionSpeakers)) {
+      running = updateRunningJob(running, 12, "Matching speakers to their cameras", report);
+      request = await analyzeClipSpeakers(request, controller.signal);
+    }
+    if(request.type==="social-clip-placeholder" && request.centerPortraitFaces && request.draft.selection?.endTimestampMs){
+      const range=request.draft.selection,duration=range.endTimestampMs!-range.timestampMs;
+      const cameras=new Set(request.draft.cameraDecisions.map(d=>d.cameraTrackId));
+      if(duration>=2000 && cameras.size){
+        running=updateRunningJob(running,14,"Centering speakers from their camera footage",report);
+        const tmp=await fs.mkdtemp(path.join(folder,".face-samples-"));
+        try{
+          const originals=await loadImportedOriginalPaths(request.episodeId);
+          const tracks=[...request.draft.tracks];
+          for(const [i,t] of tracks.entries()){
+            if(t.kind!=="camera"||!cameras.has(t.id))continue;
+            const file=sourcePathForTrack(request.episodeId,t,originals,true);
+            if(!file)continue;
+            const position=await detectPortraitPosition(file,Math.max(0,range.timestampMs+t.syncOffsetMs),duration,path.join(tmp,String(i)),tools,controller.signal);
+            if(position!==undefined)tracks[i]={...t,positionX:position};
+          }
+          request={...request,draft:{...request.draft,tracks}};
+        }finally{await fs.rm(tmp,{recursive:true,force:true});}
+      }
     }
     const measuredMastering = request.masteringMode === "measured";
     const premasterPath = measuredMastering
@@ -1258,6 +1416,8 @@ async function createExportUnlocked(request: ExportRequest, report?: ExportProgr
     const completeBase = completeExportJob(running, fileName);
     const completionMessage = request.type === "editor-handoff"
       ? `Editor handoff complete with ${cameraOutputs.length} source video${cameraOutputs.length === 1 ? "" : "s"} and ${audioOutputs.length} isolated microphone file${audioOutputs.length === 1 ? "" : "s"}`
+      : renderedDraft && request.aiRankedPassage && request.type === "social-clip-placeholder"
+      ? "Reel rendered from the passage selected by Studio AI"
       : renderedDraft
       ? `Export complete from your ${request.draft.editMode === "auto" ? "Auto Edit" : "manual"} draft`
       : cameraOutputs.length > 0
@@ -1265,11 +1425,14 @@ async function createExportUnlocked(request: ExportRequest, report?: ExportProgr
         : completeBase.message;
     const complete = {
       ...completeBase,
+      ...(clipTitle ? {clipTitle} : {}),
+      ...(request.type==="social-clip-placeholder" && request.draft.selection?.endTimestampMs ? {sourceRange:{startMs:request.draft.selection.timestampMs, endMs:request.draft.selection.endTimestampMs}} : {}),
       outputFileNames,
       message: completionMessage
     };
     await writeExportArtifacts(complete);
-    report?.(complete);
+    const reviewed = request.type === "social-clip-placeholder" ? { ...complete, playbackUrl: mediaFilePlaybackUrl(outputPath) } : complete;
+    report?.(reviewed);
     await logger.info("ExportService", "Created playable local export.", {
       episodeId: request.episodeId,
       outputFileName: fileName,
@@ -1278,11 +1441,11 @@ async function createExportUnlocked(request: ExportRequest, report?: ExportProgr
       ffmpegVersion: tools.ffmpegVersion,
       ffprobeVersion: tools.ffprobeVersion
     });
-    return complete;
+    return reviewed;
   } catch (error) {
     const failed = error instanceof Error && error.name === "AbortError"
       ? cancelExportJob(running)
-      : failExportJob(running, "needs-attention");
+      : failExportJob(running, error instanceof SpeakerEvidenceMissing ? "speaker-evidence-missing" : "needs-attention");
     await writeExportArtifacts(failed);
     report?.(failed);
     await logger.error("ExportService", "FFmpeg export failed.", { episodeId: request.episodeId, error: String(error) });
@@ -1330,6 +1493,66 @@ export async function cancelExport(episodeId: string, job: ExportJob): Promise<E
   await writeExportArtifacts(canceled);
   await logger.info("ExportService", "Canceled local export job.", { episodeId });
   return canceled;
+}
+
+function clipLibraryRoot(episodeId: string) {
+  if (typeof episodeId !== "string" || !episodeId || episodeId === "." || episodeId === ".." || /[\\/:\0]/.test(episodeId)) throw Error("Invalid episode.");
+  return exportFolder(episodeId);
+}
+
+async function savedClip(episodeId: string, folder: string): Promise<SavedSocialClip | undefined> {
+  if (!folder || path.basename(folder) !== folder || /[\\/:\0]/.test(folder) || folder === "." || folder === "..") return;
+  const root = clipLibraryRoot(episodeId);
+  const dir = path.join(root,folder);
+  if (!(await fs.lstat(dir)).isDirectory() || path.dirname(await fs.realpath(dir)) !== await fs.realpath(root)) return;
+  const job: ExportJob = JSON.parse(await fs.readFile(path.join(dir,"export-job.json"),"utf8"));
+  const file = job.outputFileName;
+  if (job.episodeId !== episodeId || job.status !== "complete" || job.type !== "social-clip-placeholder" ||
+      !file || path.basename(file) !== file || path.extname(file).toLowerCase() !== ".mp4") return;
+  const output = path.join(dir,file);
+  const stat = await fs.lstat(output);
+  if (!stat.isFile() || !stat.size) return;
+  let sourceRange = job.sourceRange;
+  if (!sourceRange) {
+    // Earlier exports keep the original source range only in the accompanying edit decisions.
+    const edl = await fs.readFile(path.join(dir,"edit-decision-list.json"),"utf8").then(text=>JSON.parse(text)).catch(()=>undefined);
+    if (edl?.selection) sourceRange = {startMs:edl.selection.timestampMs,endMs:edl.selection.endTimestampMs};
+  }
+  if (!sourceRange || !Number.isSafeInteger(sourceRange.startMs) || !Number.isSafeInteger(sourceRange.endMs) ||
+      sourceRange.startMs<0 || sourceRange.endMs<=sourceRange.startMs) sourceRange=undefined;
+  const info=await fs.readFile(path.join(dir,"clip-info.json"),"utf8").then(text=>JSON.parse(text)).catch(()=>undefined);
+  const title = typeof info?.title==="string" && info.title.trim() ? info.title : job.clipTitle;
+  return {folder,outputFolder:dir,createdAt:job.createdAt,title:title || (sourceRange ? "Clip at "+Math.floor(sourceRange.startMs/60000)+":"+String(Math.floor(sourceRange.startMs/1000)%60).padStart(2,"0") : path.basename(file,".mp4")),
+    playbackUrl:mediaFilePlaybackUrl(output),sourceRange};
+}
+
+export async function listSavedSocialClips(episodeId: string) {
+  const root=clipLibraryRoot(episodeId);
+  const entries=await fs.readdir(root,{withFileTypes:true}).catch((error:NodeJS.ErrnoException)=>{
+    if(error.code==="ENOENT") return [];
+    throw error;
+  });
+  const clips: SavedSocialClip[]=[];
+  const examples = await readReelExamples();
+  for(const entry of entries) {
+    if(!entry.isDirectory()) continue;
+    const clip=await savedClip(episodeId,entry.name).catch(()=>undefined);
+    if(clip) clips.push({...clip, rating: examples.get(reelExampleKey(episodeId,clip.sourceRange))?.rating});
+  }
+  return clips.sort((a,b)=>b.createdAt.localeCompare(a.createdAt));
+}
+
+export async function rateSavedSocialClip(episodeId: string, folder: string, rating: ReelRating | null) {
+  const clip = await savedClip(episodeId,folder);
+  if (!clip) throw Error("Choose a saved reel.");
+  await writeReelExample(episodeId,clip,rating);
+}
+
+export async function renameSavedSocialClip(episodeId:string, folder:string, name:string) {
+  const title=typeof name==="string" ? name.trim() : "";
+  if(!title || title.length>80 || !await savedClip(episodeId,folder)) throw Error("Choose a saved clip and a name of up to 80 characters.");
+  await durableJson(path.join(clipLibraryRoot(episodeId),folder,"clip-info.json"),{title});
+  return title;
 }
 
 export async function openExportFolder(episodeId: string, outputFolder?: string): Promise<string> {

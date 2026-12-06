@@ -1,5 +1,8 @@
 import { commitTimelineDraftChange, type TimelineCameraDecision, type TimelineDraft, type TimelineEditOperation, type TimelineTrack } from "./timeline";
 
+export const detailedCameraFinish = { denoise: 12, sharpness: 29, contrast: 106, saturation: 104 };
+export const gentleCameraFinish = { denoise: 8, sharpness: 10, contrast: 102, saturation: 101 };
+
 export type AutoEditMode = "gentle" | "balanced" | "fast-paced" | "clip-hunter";
 export type AutoEditStageId = "recording" | "transcript" | "audio-analysis" | "speaker-detection" | "marker-analysis" | "timeline-decisions" | "camera-decisions" | "draft-timeline" | "review" | "export-ready";
 export type AutoEditStageStatus = "waiting" | "running" | "complete";
@@ -342,7 +345,7 @@ export function applyAutoEditProductionPolish(track: TimelineTrack, mode: AutoEd
   }
   if (track.kind === "camera") {
     const profile = {
-      gentle: { denoise: 8, sharpness: 10, contrast: 102, saturation: 101 },
+      gentle: gentleCameraFinish,
       balanced: { denoise: 14, sharpness: 18, contrast: 104, saturation: 103 },
       "fast-paced": {
         denoise: 18,

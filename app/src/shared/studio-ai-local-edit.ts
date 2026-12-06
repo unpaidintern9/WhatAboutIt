@@ -1,3 +1,4 @@
+import {detailedCameraFinish, gentleCameraFinish} from "./auto-edit";
 import type { TimelineDraft, TimelineCaptionCue } from "./timeline";
 import { applyTimelineEdit, getTimelineKeepRanges, setTimelineRange, updateTimelineTrackMix, selectTimelinePoint, addCameraDecision, replaceTimelineCaptions } from "./timeline";
 export type LocalCaptionCut = { episodeId: string; draftVersion: number; cue: TimelineCaptionCue };
@@ -11,7 +12,7 @@ export function applyLocalCaptionCut(draft:TimelineDraft, request:LocalCaptionCu
   return applyTimelineEdit(setTimelineRange(draft,c.startMs,c.endMs,"program",now),"delete-section",now,"program");
 }
 
-export type LocalAiEdit = LocalCaptionCut & { kind: "cut" } | {kind:"audio"|"video";episodeId:string;draftVersion:number;trackId:string;assetId:string;sourceVersion:string;amount:number} | {kind:"camera";episodeId:string;draftVersion:number;trackId:string;assetId:string;sourceVersion:string;timestampMs:number} | {kind:"captions";episodeId:string;draftVersion:number;cues:TimelineCaptionCue[]};
+export type LocalAiEdit = LocalCaptionCut & { kind: "cut" } | {kind:"audio"|"video";episodeId:string;draftVersion:number;trackId:string;assetId:string;sourceVersion:string;amount:number} | {kind:"picture-finish";detail?:"stronger";episodeId:string;draftVersion:number;trackId:string;assetId:string;sourceVersion:string} | {kind:"camera";episodeId:string;draftVersion:number;trackId:string;assetId:string;sourceVersion:string;timestampMs:number} | {kind:"captions";episodeId:string;draftVersion:number;cues:TimelineCaptionCue[]};
 export function applyLocalAiEdit(draft:TimelineDraft, request:LocalAiEdit, media:import("./review-media").ReviewMediaInventory, now=new Date().toISOString()):TimelineDraft {
   if(!draft.nonDestructive||draft.episodeId!==request.episodeId||draft.version!==request.draftVersion||media.episodeId!==request.episodeId)throw new Error("The local episode changed. Reopen and review the current draft.");
   if(request.kind==="cut"){
@@ -25,6 +26,10 @@ export function applyLocalAiEdit(draft:TimelineDraft, request:LocalAiEdit, media
   const track=draft.tracks.find(t=>t.id===request.trackId&&t.sourceAssetId===request.assetId);
   const asset=[media.program,...media.cameras,...media.audio].find(a=>a.id===request.assetId);
   if(!track||!asset||asset.status!=="ready"||!asset.sourceVersion||asset.sourceVersion!==request.sourceVersion)throw new Error("The selected local recording changed or is not ready.");
+  if(request.kind==="picture-finish"){
+    if(track.kind!=="camera" || asset.kind!=="camera" || !track.includedInProgram)throw Error("Select an available camera.");
+    return updateTimelineTrackMix(draft,track.id,request.detail === "stronger" ? detailedCameraFinish : gentleCameraFinish,now);
+  }
   if(request.kind==="camera"){
     if(track.kind!=="camera"||asset.kind!=="camera"||!track.includedInProgram||!Number.isSafeInteger(request.timestampMs)||request.timestampMs<0||request.timestampMs>=draft.durationMs)throw new Error("Select a valid camera and source time.");
     return addCameraDecision(selectTimelinePoint(draft,{timestampMs:request.timestampMs,trackId:track.id,source:"timeline"},now),track.id,"manual","Reviewed local camera selection",now);

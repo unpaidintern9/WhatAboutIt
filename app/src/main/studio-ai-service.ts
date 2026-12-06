@@ -1,3 +1,4 @@
+import { StudioAiSignIn, StudioSessionExpired } from "./studio-ai-sign-in";
 import {StudioLocalBridge,StudioGatewayError} from "./studio-ai-local-bridge";
 import {parseSharedCapabilities,type SharedCapability} from "../shared/studio-ai-local-context";
 import { ipcMain, session, shell, type Session, type WebContents } from "electron";
@@ -7,7 +8,7 @@ import { mediaWorkStatus,onCapturePriorityChange } from "./media-work-scheduler"
 import {StudioAiUpload} from "./studio-ai-upload";
 import {LocalStudio26Session} from "./studio-ai-local-v26";
 import type {LocalModelContext} from "../shared/studio-ai-model-suggestions";
-import {parseReelRanking,type ReelRankContext,type ReelRankChoice} from "../shared/studio-ai-reel-ranking";
+import {parseReelRanking,type ReelRankContext} from "../shared/studio-ai-reel-ranking";
 import {StudioReelSession} from "./studio-ai-reel-service";
 import {validEditingDescriptor,parseCheckpointPage} from "../shared/studio-ai-v26";
 import {cameraCapabilities} from "../shared/studio-ai-v26-direction";
@@ -35,9 +36,11 @@ class DesktopAi {
   private priorityAbort=new AbortController();
   private unwatchPriority:()=>void;
   private localModel?:LocalModelPending;
-  private rank?:{episodeId:string;identity:string;owner:string;context:ReelRankContext;key:string;expiresAt:number;conversation?:string;turn?:string};
-  private ranked?:{episodeId:string;identity:string;eligibleCount:number;sampledCount:number;choices:ReelRankChoice[]};
+  private rank?:{episodeId:string;identity:string;goal:string;targetMs:number;selection?:{startMs:number;endMs:number};owner:string;context:ReelRankContext;key:string;expiresAt:number;job?:string};
+  private ranked?:StudioAiSnapshot["reelRanking"];
   private readonly transport: Session = session.fromPartition("wai-ai-" + randomUUID());
+  private readonly signIn: StudioAiSignIn;
+  private restored?: Promise<void>;
   private token = "";
   private expires = 0;
   private signedIn = false;
@@ -99,22 +102,37 @@ class DesktopAi {
   private checkpointCursors=new Set<string>();
   private local26:LocalStudio26Session;
   private reel:StudioReelSession;
-  constructor(contents:WebContents){this.local26=new LocalStudio26Session(contents,()=>reviewInventories.get(contents.id),this.lifetime.signal);this.reel=new StudioReelSession(contents,()=>reviewInventories.get(contents.id),this.lifetime.signal);this.localBridge=new StudioLocalBridge((p,b)=>this.request(p,b),this.local26,()=>this.localOwner(),()=>{const w=mediaWorkStatus();if(w.capturing||w.finalizing)throw Error("Finish recording and finalization first.");});this.unwatchPriority=onCapturePriorityChange(active=>{if(active){this.priorityAbort.abort();this.local26.clear();}else this.priorityAbort=new AbortController();}); }
+  constructor(contents:WebContents){this.signIn=new StudioAiSignIn(contents);this.local26=new LocalStudio26Session(contents,()=>reviewInventories.get(contents.id),this.lifetime.signal);this.reel=new StudioReelSession(contents,()=>reviewInventories.get(contents.id),this.lifetime.signal);this.localBridge=new StudioLocalBridge((p,b)=>this.request(p,b),this.local26,()=>this.localOwner(),()=>{const w=mediaWorkStatus();if(w.capturing||w.finalizing)throw Error("Finish recording and finalization first.");});this.unwatchPriority=onCapturePriorityChange(active=>{if(active){this.priorityAbort.abort();this.local26.clear();}else this.priorityAbort=new AbortController();}); }
   private async localOwner(){const account=await this.request("/auth/me");if(!studioId(account.project_id)||account.project_id!==this.account.project_id||typeof account.owner_scope!=="string"||!/^web_[a-f0-9]{64}$/.test(account.owner_scope))throw new Error("Current authenticated owner project changed or the owner contract is unavailable.");this.account.owner_scope=account.owner_scope;return account.owner_scope;}
   snapshot(): StudioAiSnapshot {
     return { signedIn: this.signedIn, available: this.available, mediaAvailable:this.mediaAvailable, policyState:this.policyState, messages: [...this.messages], conversationId: this.conversation, recent: [...this.recent], pending: !!this.pending||!!this.localBridge.snapshot().localCanonicalPending, notice: this.notice, plan: this.plan, accountScope: typeof this.account.owner_scope==="string" ? this.account.owner_scope : undefined, episodes: this.episodes, nextCursor: this.nextCursor, analysis: this.analysis, execution: this.execution, job: this.job, preferences: this.preferences, approvalPending: !!this.approval && !this.execution, executionRef: this.approval?.id, chats:this.chats,chatsCursor:this.chatsCursor,history:this.history,historyCursor:this.historyCursor,restoredEpisodeId:this.restoredEpisodeId,memory:this.memory,memorySources:this.memorySources,resultRefs:this.resultRefs,maxApprovalUsd:this.limit,error:this.error,retryAfterMs:retryDelay(this.retryNotBefore),editorial:this.editorial,quality:this.quality,continuationReady:!!this.continuation,playback:this.playback&&this.playback.expiresAt>Date.now()?this.playback:undefined,knowledge:this.knowledge,knowledgeMatches:this.matches,knowledgeText:this.knowledgeText,capabilities:this.capabilities,selectedResult:this.selectedResult,upload:this.uploadClient.snapshot(),transcript:this.transcript,editingContractReady:this.editingContractReady,cameraDirectionAvailable:this.cameraDirectionAvailable,maxSourceSeconds:this.maxSourceSeconds,checkpoints:this.checkpoints,localModelPending:!!this.localModel||!!this.localBridge.snapshot().localCanonicalPending,sharedCapabilities:this.sharedCapabilities,...this.localBridge.snapshot(),reelRankPending:!!this.rank,reelRanking:this.ranked,...this.local26.snapshot(),...this.reel.snapshot() };
   }
-  private async call(path: string, body?: Json, auth = true): Promise<Json> {
+  private async call(path: string, body?: Json, auth = true, idempotencyKey?: string): Promise<Json> {
     if (this.disposed) throw new Error("Studio window closed.");
     const headers: Record<string,string> = { accept: "application/json" };
+    if (idempotencyKey) headers["idempotency-key"] = idempotencyKey;
     if (body) headers["content-type"] = "application/json";
     if (auth && this.token) headers.authorization = "Bearer " + this.token;
     let response: Response;
     try {
-      response = await this.transport.fetch(AI_GATEWAY + path, { method: body ? "POST" : "GET", headers, body: body ? JSON.stringify(body) : undefined, credentials: "include", redirect: "error", cache: "no-store", signal: AbortSignal.any([AbortSignal.timeout(15000),this.lifetime.signal,this.priorityAbort.signal]) });
+      response = await this.transport.fetch(AI_GATEWAY + path, { method: body ? "POST" : "GET", headers, body: body ? JSON.stringify(body) : undefined, credentials: "omit", redirect: "error", cache: "no-store", signal: AbortSignal.any([AbortSignal.timeout(15000),this.lifetime.signal,this.priorityAbort.signal]) });
     } catch { throw new Error("AI connection unavailable. Existing Studio tools still work offline."); }
     if (this.disposed) throw new Error("Studio window closed.");
-    if (response.status === 401) { this.token = ""; this.expires = 0; this.signedIn = false; this.available = false; this.resetConversation(); this.clearAccount(); this.recent = []; throw new Error("AI sign-in expired or access was denied. Sign in again."); }
+    const signInStep = {
+      "/auth/session": "Passcode submission",
+      "/auth/me": "Account verification",
+      "/auth/refresh": "Session renewal",
+      "/v1/capabilities": "AI permissions",
+      "/v1/operating-policy": "AI workspace policy"
+    }[path];
+    if (response.status === 403 && signInStep) {
+      const data = await response.json().catch(() => undefined);
+      const code = str(obj(obj(data).error).code);
+      const knownCodes = ["FORBIDDEN", "INVALID_ACCESS", "ACCESS_DENIED", "ORIGIN_DENIED", "ORIGIN_NOT_ALLOWED", "FORBIDDEN_ORIGIN", "INVALID_ORIGIN"];
+      const detail = knownCodes.includes(code) ? " (" + code + ")" : "";
+      throw new Error(signInStep + " was denied by the AI gateway. HTTP 403" + detail + ".");
+    }
+    if (response.status === 401) { this.token = ""; this.expires = 0; this.signedIn = false; this.available = false; this.resetConversation(); this.clearAccount(); this.recent = []; throw new Error(path === "/auth/session" ? "The AI gateway rejected the private access code (HTTP 401)." : "AI sign-in expired or access was denied. Sign in again."); }
     if (!response.ok) {
       if(response.status===429||response.status===503){
         this.retryNotBefore=Math.max(this.retryNotBefore,retryDeadline(response.headers.get("retry-after")));
@@ -131,11 +149,21 @@ class DesktopAi {
     this.token = value.access_token;
     this.expires = value.token_expires_at * 1000;
   }
-  private async request(path: string, body?: Json) {
+  private async request(path: string, body?: Json, idempotencyKey?: string) {
     if(retryDelay(this.retryNotBefore)!==undefined)throw new Error("AI service requested a retry wait. The current request is retained.");
     if (!this.signedIn) throw new Error("Sign in first.");
-    if (this.expires - Date.now() < 60000) this.setToken(await this.call("/auth/refresh", {}, true));
-    return this.call(path, body);
+    if (this.expires - Date.now() < 60000) {
+      try {
+        this.setToken(await this.signIn.exchange("refresh"));
+      } catch (error) {
+        if (error instanceof StudioSessionExpired) {
+          this.token = ""; this.expires = 0; this.signedIn = false; this.available = false;
+          this.resetConversation(); this.clearAccount(); this.recent = [];
+        }
+        throw error;
+      }
+    }
+    return this.call(path, body, true, idempotencyKey);
   }
   private resetConversation() { this.messages = []; this.conversation = undefined; this.previous = undefined; this.pending = undefined; this.plan = undefined; this.planSource = undefined; this.approval = undefined; this.execution = undefined; this.job = undefined; this.history=[];this.historyCursor=undefined;this.restoredEpisodeId=undefined;this.memorySources=[];this.resultRefs=[];this.editorial=undefined;this.quality=undefined;this.continuation=undefined;this.playback=undefined;this.followedContinuations.clear();this.selectedResult=undefined;this.planUpload=undefined;this.planResult=undefined;this.jobPin=undefined; }
   private clearAccount() { this.localBridge.clear();this.local26.resetScope();this.sharedCapabilities=[];this.account = {}; this.limit = 0; this.mediaAvailable=false;this.policyState=undefined; this.episodes = undefined; this.nextCursor = undefined; this.analysis = undefined; this.preferences = undefined; this.chats=undefined;this.chatsCursor=undefined;this.chatQuery="";this.chatArchived=false;this.memory=undefined;this.knowledge=undefined;this.matches=undefined;this.knowledgeText=undefined;this.capabilities=[];this.uploadClient.clear();this.analysisSource=undefined;this.transcript=undefined;this.localModel=undefined;this.rank=undefined;this.ranked=undefined;this.local26.clear();this.reel.clear();this.editingContractReady=false;this.cameraDirectionAvailable=false;this.maxSourceSeconds=90;this.checkpoints=undefined;this.checkpointCursors.clear(); }
@@ -218,9 +246,28 @@ class DesktopAi {
   private remember(id: string) { this.recent = [id,...this.recent.filter(x=>x!==id)].slice(0,30); }
   async dispose() {
     this.disposed = true;this.unwatchPriority(); this.lifetime.abort(); this.token = ""; this.signedIn = false; this.available = false; this.resetConversation(); this.clearAccount(); this.recent = [];
-    await this.transport.clearStorageData({ storages: ["cookies"] }).catch(()=>undefined);
+    this.signIn.close();
   }
+  private async connectAccount() {
+    this.setToken(await this.signIn.exchange("refresh"));
+    this.account = await this.call("/auth/me");
+    this.signedIn = true;
+    await this.refreshPolicy();
+    try { await this.readChats("", false); } catch (error) { if (!this.signedIn) throw error; }
+    this.notice = this.available ? "Connected to WhatAboutIt AI." : "Signed in. AI processing is currently unavailable.";
+  }
+
+  private async restoreSignIn() {
+    try {
+      if (await this.signIn.hasSession()) await this.connectAccount();
+    } catch (error) {
+      this.error = safeMessage(error);
+    }
+  }
+
   async run(command: StudioAiCommand): Promise<StudioAiSnapshot> {
+    this.restored ??= this.restoreSignIn();
+    await this.restored;
     if (command.type === "status") return this.snapshot();
     if(command.type==="reel-cancel"){this.reel.cancel();return this.snapshot();}
     if (this.busy) return {...this.snapshot(),error:"Studio AI is handling another request. Retry after it completes; nothing new was started."};
@@ -234,15 +281,10 @@ class DesktopAi {
       if(["reel-prepare","reel-render","reel-batch-prepare","reel-batch-render"].includes(command.type)){await this.refreshPolicy();if(this.policyState?.mediaPaused!==false||!this.mediaAvailable)throw Error("AI media processing is paused or unavailable. Existing recording, manual editing and non-AI exports remain independent.");}
       switch (command.type) {
         case "login": {
-          if (typeof command.code !== "string" || !command.code.trim() || command.code.length > 256) throw new Error("Enter your private access code.");
-          this.token = ""; this.expires = 0; this.signedIn = false; this.available = false; this.resetConversation(); this.clearAccount(); this.recent = [];
-          await this.transport.clearStorageData({ storages: ["cookies"] });
-          this.setToken(await this.call("/auth/session", { access_code: command.code.trim() }, false));
-          this.account = await this.call("/auth/me");
-          this.signedIn = true;
-          await this.refreshPolicy();
-          try{await this.readChats("",false);}catch(error){if(!this.signedIn)throw error;this.chats=undefined;}
-          this.notice = this.available ? "Connected to WhatAboutIt AI." : "Signed in. AI processing is currently unavailable.";
+          await this.signIn.signIn();
+          this.token = ""; this.expires = 0; this.signedIn = false; this.available = false;
+          this.resetConversation(); this.clearAccount(); this.recent = [];
+          await this.connectAccount();
           break;
         }
         case "refresh": {
@@ -497,10 +539,10 @@ class DesktopAi {
           if(this.rank)throw Error("Check or discard the pending ranking first.");
           if(!validStudioEpisode(command.episodeId)||typeof command.expectedIdentity!=="string"||typeof command.goal!=="string")throw Error("Invalid local ranking request.");
           const owner=await this.localOwner();await this.refreshPolicy();if(!this.available)throw Error("Shared AI admission is closed.");
-          const context=await this.reel.rankingContext(command.episodeId,command.expectedIdentity,command.goal,command.targetMs);
+          const context=await this.reel.rankingContext(command.episodeId,command.expectedIdentity,command.goal,command.targetMs,command.selection);
           if(await this.localOwner()!==owner)throw Error("Owner changed before sharing.");
           await this.refreshPolicy();if(!this.available)throw Error("Shared AI admission changed.");
-          this.ranked=undefined;this.rank={episodeId:command.episodeId,identity:command.expectedIdentity,owner,context,key:randomUUID(),expiresAt:Date.now()+15*60*1000};
+          this.ranked=undefined;this.rank={episodeId:command.episodeId,identity:command.expectedIdentity,goal:command.goal.trim(),targetMs:command.targetMs,selection:command.selection,owner,context,key:randomUUID(),expiresAt:Date.now()+15*60*1000};
           await this.advanceRanking();break;
         }
         case "reel-rank-poll": {await this.advanceRanking();break;}
@@ -569,8 +611,8 @@ class DesktopAi {
           this.knowledge=knowledgeList(await this.request("/v1/knowledge/sources"));this.matches=[];this.knowledgeText=undefined;this.notice="Knowledge source removed from retrieval.";break;
         }
         case "logout": {
-          try { if (this.signedIn) await this.call("/auth/logout", {}); }
-          finally { this.token = ""; this.expires = 0; this.signedIn = false; this.available = false; this.resetConversation(); this.clearAccount(); this.recent = []; await this.transport.clearStorageData({ storages: ["cookies"] }); }
+          try { if (await this.signIn.hasSession()) await this.signIn.exchange("logout"); }
+          finally { this.token = ""; this.expires = 0; this.signedIn = false; this.available = false; this.resetConversation(); this.clearAccount(); this.recent = []; await this.signIn.forget(); this.signIn.close(); }
           this.notice = "Signed out."; break;
         }
         default: throw new Error("Unsupported AI command.");
@@ -583,17 +625,22 @@ class DesktopAi {
     const p=this.rank;if(!p)throw Error("No pending ranking.");
     if(p.expiresAt<=Date.now()){this.rank=undefined;throw Error("Ranking expired.");}
     if(await this.localOwner()!==p.owner){this.rank=undefined;throw Error("Owner changed.");}
-    if(!p.turn){
-      const r=await this.request("/v1/conversations",{message:p.context.prompt,context:aiContext(undefined,false,[],false),idempotency_key:p.key});
-      p.conversation=ref(r.conversation_id);p.turn=ref(r.id);this.remember(p.conversation);
+    if(!p.job){
+      // Text-only editorial inference. Conversation turns also perform artifact selection.
+      const job=await this.request("/v1/chat",{prompt:p.context.prompt},p.key);
+      if(!jobId(job.id))throw Error("The studio did not return a ranking job.");
+      p.job=job.id;
     }
-    const turn=await this.request("/v1/conversations/"+ref(p.conversation)+"/turns/"+ref(p.turn));
-    if(turn.status==="queued"||turn.status==="running"){this.notice="Shared AI ranking pending. Check status without submitting a second request.";return;}
+    const job=await this.request("/v1/jobs/"+p.job);
+    if(job.status==="queued"||job.status==="running"){this.notice="Reading the selected excerpts...";return;}
+    if(job.status!=="succeeded"){this.rank=undefined;throw Error("The studio could not complete this text ranking. You can still choose a passage in the transcript.");}
+    const artifact=await this.request("/v1/jobs/"+p.job+"/artifacts/result");
     this.rank=undefined;
-    if(p.expiresAt<=Date.now()||turn.status!=="succeeded"||rows(obj(turn.plan).actions).length||turn.execution_status==="awaiting_approval"||turn.execution_id||rows(turn.artifacts).length)throw Error("No completed review-only ranking was returned.");
-    const choices=parseReelRanking(str(turn.message),p.context);
+    if(artifact.job_id!==p.job||p.expiresAt<=Date.now())throw Error("This ranking does not belong to the current request.");
+    const result=obj(artifact.result),first=rows(result.choices)[0];
+    const choices=parseReelRanking(str(result.response)||str(result.text)||str(obj(first?.message).content),p.context);
     await this.reel.confirmRankingDraft(p.episodeId,p.identity);
-    this.ranked={episodeId:p.episodeId,identity:p.identity,eligibleCount:p.context.eligibleCount,sampledCount:p.context.candidates.length,choices};
+    this.ranked={episodeId:p.episodeId,identity:p.identity,goal:p.goal,targetMs:p.targetMs,selection:p.selection,eligibleCount:p.context.eligibleCount,sampledCount:p.context.candidates.length,choices};
     this.notice=choices.length+" candidate clips selected from "+p.context.candidates.length+" shared excerpts. Review before adding to a batch.";
   }
   private async advanceLocalModel(){

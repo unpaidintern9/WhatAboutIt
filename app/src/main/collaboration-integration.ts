@@ -16,6 +16,7 @@ import {
   heartbeatCollaborationEditorLease,
   leaveCollaborationPresence,
   listCloudEpisodes,
+  getCloudEpisodeMedia,
   publishCurrentEpisodeFiles,
   releaseCollaborationEditorLease,
   sendCollaborationPresence,
@@ -152,6 +153,10 @@ export function configureCollaboration(preloadPath: string) {
       if (error instanceof Error && (error.message.includes("already exists") || error.message.includes("Invalid episode"))) throw error;
       throw new Error("Choose a What About It episode folder that contains metadata.json. Folders outside the managed library are copied in while the source folder stays untouched.", { cause: error });
     }
+  });
+  ipcMain.handle("collaboration:cloud:media", (_event, episodeId: string) => {
+    validateEpisodeId(episodeId);
+    return getCloudEpisodeMedia(episodeId);
   });
   ipcMain.handle("collaboration:cloud:list", () => listCloudEpisodes());
   ipcMain.handle("collaboration:cloud:current-files", async (_event, episodeId: string) => {

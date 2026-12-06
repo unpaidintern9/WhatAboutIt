@@ -24,7 +24,7 @@ function formatFileSize(bytes: number) {
 }
 
 export const TimelineMediaSetup = memo(function TimelineMediaSetup({ media, importProgress, onImportMedia, onCancelImport, onAutoSync, onRelinkMedia, onVerifyOriginals, onGetEpisodeStorage, onCleanupEpisodeStorage }: TimelineMediaSetupProps) {
-  const [message, setMessage] = useState("Add up to three camera files and the main podcast audio. Full-quality originals stay protected while lighter copies keep editing responsive.");
+  const [message, setMessage] = useState("Choose a camera recording or the main audio file to import. Full-quality originals stay protected.");
   const [busy, setBusy] = useState<ReviewMediaImportSlot | "sync">();
   const [storage, setStorage] = useState<EpisodeStorageSummary>();
   const [storageBusy, setStorageBusy] = useState(false);
@@ -72,7 +72,7 @@ export const TimelineMediaSetup = memo(function TimelineMediaSetup({ media, impo
       <div className="editor-media-setup-heading">
         <div>
           <p className="signature">Media setup</p>
-          <h3>Three cameras. One synchronized episode.</h3>
+          <h3>Add source files</h3>
         </div>
         <div className="editor-media-setup-actions">
           <button type="button" disabled={!onAutoSync || Boolean(busy)} onClick={() => onAutoSync && void runMediaAction(onAutoSync, "Automatic sync failed", "sync")}>

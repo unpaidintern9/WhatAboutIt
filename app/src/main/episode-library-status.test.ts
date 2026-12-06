@@ -29,6 +29,15 @@ it("uses a completed export, skipping a newer failed job", async () => {
   }
   expect(await withEpisodeLibraryStatus(episode)).toMatchObject({ status: "exported", updatedAt: "2026-10-25T12:00:00Z" });
 });
+it("recognizes restored program media even when the downloaded project is marked draft", async () => {
+  expect((await withEpisodeLibraryStatus(episode)).hasLocalProgramFile).toBe(false);
+  await fs.mkdir(path.join(folder, "Program"));
+  const program = path.join(folder, "Program", "program.webm");
+  await fs.writeFile(program, "");
+  expect((await withEpisodeLibraryStatus(episode)).hasLocalProgramFile).toBe(false);
+  await fs.writeFile(program, "restored");
+  expect((await withEpisodeLibraryStatus(episode)).hasLocalProgramFile).toBe(true);
+});
 it("keeps a new episode usable when journals are missing or invalid", async () => {
   await fs.writeFile(path.join(folder, "Session", "recording-state.json"), "interrupted write");
   expect((await withEpisodeLibraryStatus(episode)).status).toBe("draft");

@@ -45,3 +45,15 @@ export function compatibleVideoArgs(encoder: string) {
     ? ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18"]
     : ["-c:v", encoder, "-b:v", "16M", "-maxrate", "24M", "-bufsize", "32M"];
 }
+
+// Probe the actual portrait dimensions and quality mode. Some drivers only support landscape HD.
+let portraitProbe: Promise<boolean> | undefined;
+const portraitQuality = ["-pix_fmt", "nv12", "-c:v", "h264_qsv", "-preset", "medium", "-b:v", "0", "-global_quality", "16", "-look_ahead", "0"];
+export async function portraitHardwareArgs() {
+  if (process.platform !== "win32") return;
+  portraitProbe ??= runFfmpeg([
+    "-f", "lavfi", "-i", "color=size=2160x3840:rate=30", ...portraitQuality,
+    "-frames:v", "5", "-f", "null", "-"
+  ]).then(() => true, () => false);
+  if (await portraitProbe) return portraitQuality;
+}

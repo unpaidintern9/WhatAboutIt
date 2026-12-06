@@ -11,6 +11,8 @@ export interface EpisodeMetadata {
   description?: string;
   status: EpisodeStatus;
   resumeAvailable?: boolean;
+  hasLocalProgramFile?: boolean;
+  hasLocalReviewCopy?: boolean;
   durationMs?: number;
   createdAt: string;
   updatedAt: string;

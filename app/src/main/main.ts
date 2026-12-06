@@ -24,7 +24,7 @@ import { registerRecordingContext, forgetRecordingContext, markRecordingActive, 
 import { appendRecordingChunk, appendRecordingError, beginRecordingMedia, checkpointRecordingSession, createRecordingSession, finalizeRecordingMedia, listUnfinishedRecordingSessions, recoverRecordingSession, saveProgramRecording, saveRecordedTracks, writeRecordingState } from "./recording-session-store";
 import { loadPodcastTools, savePodcastTools } from "./podcast-tools-store";
 import { hasPendingTimelineSync, loadTimelineDraft, saveTimelineDraft } from "./timeline-store";
-import { cancelExport, createExport, detectMediaTools, hasPendingExports, openExportFolder, renderTrackTreatmentPreview } from "./export-store";
+import { rateSavedSocialClip, listSavedSocialClips, renameSavedSocialClip, cancelExport, createExport, detectMediaTools, hasPendingExports, openExportFolder, renderTrackTreatmentPreview } from "./export-store";
 import { runAutoEdit } from "./auto-edit-store";
 import { createDiagnosticsBundle, getLiveLogInfo, getStorageStatus, openLiveLogs } from "./diagnostics-store";
 import type { RuntimeLogEntry } from "../shared/diagnostics";
@@ -505,6 +505,9 @@ app.whenReady().then(async () => {
   ipcMain.handle("episode-storage:cleanup", (_event, input) => cleanupEpisodeStorage(input.episodeId, input.scope));
   ipcMain.handle("review-media:treatment-preview", (_event, input) => renderTrackTreatmentPreview(input));
   ipcMain.handle("auto-edit:run", (_event, input) => runAutoEdit(input));
+  ipcMain.handle("export:list-clips", (_event, episodeId) => listSavedSocialClips(episodeId));
+  ipcMain.handle("export:rename-clip", (_event, {episodeId,folder,title}) => renameSavedSocialClip(episodeId,folder,title));
+  ipcMain.handle("export:rate-clip", (_event, episodeId, folder, rating) => rateSavedSocialClip(episodeId,folder,rating));
   ipcMain.handle("export:create", (event, input) => createExport(input, (job) => event.sender.send("export:progress", job)));
   ipcMain.handle("export:choose-destination", async (event) => {
     const parentWindow = BrowserWindow.fromWebContents(event.sender);

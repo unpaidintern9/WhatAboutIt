@@ -38,7 +38,6 @@ export function recordingCaptureBytesPerSecond(cameraCount: number, microphoneCo
 
 export interface RecordingStorageAssessment {
   ready: boolean;
-  requiredBytes: number;
   recommendedBytes: number;
   caution?: string;
   availableBytes?: number;
@@ -59,27 +58,25 @@ export function assessRecordingStorage(input: {
   const cameraBitsPerSecond = input.cameraCount * bitsPerCamera;
   const microphoneBitsPerSecond = input.microphoneCount * 48000 * 24;
   const captureBytes = ((programBitsPerSecond + cameraBitsPerSecond + microphoneBitsPerSecond) / 8) * estimatedMinutes * 60;
-  const requiredBytes = 50 * 1024 ** 3;
   const recommendedBytes = Math.max(120 * 1024 ** 3, Math.ceil(captureBytes * 3 + 2 * 1024 ** 3));
   const availableBytes = input.status?.availableBytes;
-  const ready = Boolean(availableBytes && availableBytes >= requiredBytes);
+  const ready = availableBytes !== undefined && availableBytes > 0;
   const recommendedGb = Math.ceil(recommendedBytes / 1024 ** 3);
-  const availableGb = availableBytes === undefined ? undefined : Math.floor(availableBytes / 1024 ** 3);
-  const caution = ready && availableBytes! < recommendedBytes
-    ? `Caution: ${availableGb} GB free. Recording is allowed with at least 50 GB, but ${recommendedGb} GB is recommended for this ${estimatedMinutes}-minute episode. Watch remaining space; a long recording may fill the drive.`
+  const freeSpace = ready && availableBytes < 1024 ** 3 ? "Less than 1 GB free" : `${Math.floor((availableBytes ?? 0) / 1024 ** 3)} GB free`;
+  const caution = ready && availableBytes < recommendedBytes
+    ? `${freeSpace}. Studio recommends ${recommendedGb} GB for this ${estimatedMinutes}-minute episode.`
     : undefined;
 
   return {
     ready,
-    requiredBytes,
     recommendedBytes,
     caution,
     availableBytes,
     estimatedMinutes,
-    message: availableGb === undefined
+    message: availableBytes === undefined
       ? "Storage could not be verified. Check the recording drive before starting."
       : ready
-        ? caution ?? `${availableGb} GB free · storage ready for recording`
-        : `Only ${availableGb} GB free · at least 50 GB is needed to start recording. Free space or choose another recording drive.`
+        ? caution ?? `${freeSpace} · storage ready for recording`
+        : "The recording drive is full. Free space or choose another recording drive."
   };
 }

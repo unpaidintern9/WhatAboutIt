@@ -1,7 +1,7 @@
 import type { CollaborationAssetManifestEntry } from "../shared/collaboration";
 import { prepareEpisodeReviewProxies, type ReviewProxyEntry } from "./review-proxy-store";
 import { runReviewArtworkQueue } from "./review-artwork-queue";
-import { preferredAudioFile } from "./audio-source";
+import { preferredAudioFile, localEditingSource } from "./audio-source";
 import { microphoneSlots } from "../shared/audio-tracks";
 import path from "node:path";
 import fs from "node:fs/promises";
@@ -125,7 +125,7 @@ export async function loadReviewMedia(episodeId: string, options: { waitForArtwo
         const prefix = `episodes/${episodeId}/`;
         const relativePath = proxy.cloudPath?.startsWith(prefix) ? proxy.cloudPath.slice(prefix.length) : proxy.relativePath;
         const token = Buffer.from(JSON.stringify({ episodeId, relativePath })).toString("base64url");
-        asset = { ...asset, status: "ready", playbackUrl: `${mediaPlaybackBaseUrl}/cloud/${token}`, durationMs: metadata?.durationMs ?? fallbackDurationMs, hasAudio: asset.kind !== "camera", message: "Streaming a smaller cloud review copy. Download All for offline editing/export." };
+        asset = { ...asset, status: "ready", playbackUrl: `${mediaPlaybackBaseUrl}/cloud/${token}`, durationMs: metadata?.durationMs ?? fallbackDurationMs, hasAudio: asset.kind !== "camera", message: "Streaming a smaller cloud review copy. Choose Download for editing to work offline." };
       }
     }
     return ({
@@ -161,6 +161,14 @@ export async function loadReviewMedia(episodeId: string, options: { waitForArtwo
   if (!options.waitForArtwork) queueReviewArtwork(episodeId, episodeFolder, [program, ...audio, ...cameras]);
   const hasPlayableProgram = program.status === "ready";
 
+  // The proxy catalog can travel with a project-only sync. Count media only after inspecting the files.
+  const missingRecordedTracks = [program, ...cameras, ...audio].flatMap(asset => {
+    if (asset.status !== "missing" || !Array.isArray(catalog?.assets)) return [];
+    const entry = catalog.assets.find(row => row?.id === asset.id);
+    return entry && Number.isSafeInteger(entry.sourceBytes) && entry.sourceBytes > 0
+      ? [{ id: asset.id, label: asset.label, sourceBytes: entry.sourceBytes }]
+      : [];
+  });
   return {
     episodeId,
     episodeFolder,
@@ -169,6 +177,7 @@ export async function loadReviewMedia(episodeId: string, options: { waitForArtwo
     cameras,
     audio,
     hasPlayableProgram,
+    missingRecordedTracks,
     message: hasPlayableProgram ? "Review your recording" : "No program video found yet"
   };
 }
@@ -852,7 +861,8 @@ function recordingTargetForAsset(assetId: string): "program" | CameraSlotKey | M
 }
 
 async function inspectAsset(episodeFolder: string, asset: Omit<ReviewMediaAsset, "status" | "message">, fallbackDurationMs?: number): Promise<ReviewMediaAsset> {
-  const filePath = asset.kind === "audio" ? preferredAudioFile(episodeFolder, path.basename(asset.relativePath)) : path.join(episodeFolder, asset.relativePath);
+  const original = asset.kind === "audio" ? preferredAudioFile(episodeFolder, path.basename(asset.relativePath)) : path.join(episodeFolder, asset.relativePath);
+  const filePath = localEditingSource(episodeFolder, asset.id, original);
 
   try {
     const stat = await fs.stat(filePath);
@@ -870,7 +880,8 @@ async function inspectAsset(episodeFolder: string, asset: Omit<ReviewMediaAsset,
       sourceVersion: `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`,
       codecSummary: summarizeCodecs(probe, asset.kind),
       hasAudio: probe.streams?.some((stream) => stream.codec_type === "audio") ?? false,
-      message: "Ready to review"
+      message: filePath === original ? "Ready to review" : "Downloaded review copy",
+      ...(filePath !== original ? {relativePath:path.relative(episodeFolder,filePath),reviewProxyPath:filePath,isDownloadedReviewCopy:true} : {})
     };
   } catch (error) {
     try {

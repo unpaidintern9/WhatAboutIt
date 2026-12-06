@@ -96,6 +96,9 @@ describe("timeline draft", () => {
       message: "Ready"
     };
 
+    const probed = { ...media, program: { ...media.program, durationMs: 12000 } };
+    expect(syncTimelineTracksWithMedia({ ...base, durationMs: 0 }, probed).durationMs).toBe(12000);
+    expect(syncTimelineTracksWithMedia({ ...base, durationMs: 8000 }, probed).durationMs).toBe(8000);
     const synced = syncTimelineTracksWithMedia(base, media);
     expect(synced.tracks.find((track) => track.id === "camera-camera1")).toMatchObject({ syncOffsetMs: -620, captureSyncOffsetMs: -620 });
     expect(synced.tracks.find((track) => track.id === "mic-morganMic")).toMatchObject({ syncOffsetMs: -740, captureSyncOffsetMs: -740 });

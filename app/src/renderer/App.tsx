@@ -1,13 +1,13 @@
 import { setRuntimeDiagnosticContext } from "./services/runtime-diagnostics";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, BookOpen, Brush, Camera, CheckCircle2, Circle, Compass, Download, FolderOpen, HardDrive, Mic2, Plus, RefreshCw, Settings, ShieldCheck, Sparkles, ListVideo, Trash2, Wand2, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, Brush, Camera, CheckCircle2, Circle, Compass, Download, FolderOpen, HardDrive, Mic2, Plus, RefreshCw, Settings, ShieldCheck, Sparkles, ListVideo, Wand2, X } from "lucide-react";
 import type { DeviceDefaults, EpisodeMetadata, StudioSettings } from "../shared/types";
 import { defaultRecordingPreferences } from "../shared/types";
 import type { RecordingSession } from "../shared/recording";
 import type { PodcastToolsState, SoundSlot } from "../shared/podcast-tools";
 import { createDefaultPodcastToolsState, createLiveMarker, withPodcastToolDefaults } from "../shared/podcast-tools";
 import type { TimelineDraft } from "../shared/timeline";
-import { createTimelineDraft, undoTimelineEdit, setTimelineEditOperationEnabled, syncTimelineTracksWithMedia, updateTimelineSyncOffsets, withTimelineDraftDefaults } from "../shared/timeline";
+import { addCameraDecision, getTimelineKeepRanges, selectTimelinePoint, createTimelineDraft, undoTimelineEdit, setTimelineEditOperationEnabled, syncTimelineTracksWithMedia, updateTimelineSyncOffsets, withTimelineDraftDefaults } from "../shared/timeline";
 import type { EditorVideoPreset, ExportJob, ExportMasteringMode, ExportQualityPreset, ExportType, MediaToolsStatus } from "../shared/export";
 import { defaultExportSettings } from "../shared/export";
 import type { ReviewMediaImportProgress, ReviewMediaImportSlot, ReviewMediaInventory } from "../shared/review-media";
@@ -25,7 +25,7 @@ import { createHardwareTestResults, didDeviceDisconnectDuringRecording, getHardw
 import type { LiveLogInfo, StorageStatus } from "../shared/diagnostics";
 import { assessRecordingStorage } from "../shared/diagnostics";
 import { cameraAccessMessage, type MediaAccessStatus } from "../shared/media-permissions";
-import { AutoEditReview, Button, CameraPreview, DeviceSetupWizard, ExportEpisode, RecordingStudio, TimelineReview } from "./components";
+import { AutoEditReview, Button, DeviceSetupWizard, ExportEpisode, RecordingStudio, TimelineReview } from "./components";
 import { AudioMeter } from "./components";
 import { StudioPopOutPanel } from "./components/StudioToolPanels";
 import { browserDevicePlugin } from "./plugins/devices/browser-device-plugin";
@@ -41,6 +41,8 @@ import "./workflow.css";
 import "./studio-clean.css";
 import "./studio-brand.css";
 import "./studio-ai.css";
+import "./episode-shelf.css";
+import { EpisodeLibrary } from "./components/EpisodeLibrary";
 import { StudioAiAssistant } from "./components/StudioAiAssistant";
 import { applyLocalAiEdit } from "../shared/studio-ai-local-edit";
 import {applyLocalProposal,type LocalProposal} from "../shared/studio-ai-local-planner";
@@ -415,6 +417,12 @@ export default function App() {
   const popOutEpisodeId = searchParams.get("episodeId") ?? undefined;
   const studio = useMemo(() => getStudioBridge(), []);
   const [view, setView] = useState<View>(getInitialView);
+  const [recordingsRequest,setRecordingsRequest] = useState(0);
+  const [downloadReceipt,setDownloadReceipt] = useState<{episodeId:string;text:string}>();
+  function browseCloudRecordings() {
+    setRecordingsRequest(n=>n+1);
+    setView("home");
+  }
   const [episodes, setEpisodes] = useState<EpisodeMetadata[]>([]);
   const [activeEpisode, setActiveEpisode] = useState<EpisodeMetadata | undefined>();
   const [settings, setSettings] = useState<StudioSettings>(fallbackSettings);
@@ -609,6 +617,23 @@ export default function App() {
   useEffect(() => studio.onReviewMediaUpdate?.((update) => {
     setReviewMedia((current) => applyReviewMediaUpdate(current, update));
   }), [studio]);
+
+  useEffect(() => {
+    async function openLibraryEpisode(event: Event) {
+      try {
+        const id: unknown = (event as CustomEvent).detail;
+        const library = await studio.listEpisodes();
+        const episode = library.find(item => item.id === id);
+        if (!episode) throw new Error("The episode could not be found in the local library.");
+        setEpisodes(library);
+        await openEpisode(episode);
+      } catch (error) {
+        setEpisodeActionError(error instanceof Error ? error.message : "Could not open the episode.");
+      }
+    }
+    window.addEventListener("studio:open-review-episode", openLibraryEpisode);
+    return () => window.removeEventListener("studio:open-review-episode", openLibraryEpisode);
+  });
 
   useEffect(() => studio.onCollaborationProjectPulled?.((episodeId) => {
     const episode = activeEpisodeRef.current;
@@ -876,10 +901,10 @@ export default function App() {
       const hydratedTools = withPodcastToolDefaults(tools, episodeId);
       const fallback = createTimelineDraft({
         episodeId,
-        recordingSessionId: recordingSnapshot.session?.id,
+        recordingSessionId: capture.session?.episodeId === episodeId ? capture.session.id : undefined,
         deviceDefaults: settings.deviceDefaults,
         markers: hydratedTools.markers,
-        durationMs: recordingSnapshot.elapsedMs
+        durationMs: capture.session?.episodeId === episodeId ? capture.elapsedMs : 0
       });
       setPodcastTools(hydratedTools);
       setReviewMedia(inventory);
@@ -1015,7 +1040,7 @@ export default function App() {
 
   async function previewLocalProposal(proposal:LocalProposal) {
     const draft=reviewedLocalProposal(proposal);
-    const action=proposal.actions.find(x=>x.kind==="audio"||x.kind==="video");
+    const action=proposal.actions.find(x=>x.kind==="audio"||x.kind==="video"||x.kind==="picture-finish");
     if(!action||!("trackId" in action)||!studio.renderTrackTreatmentPreview)throw new Error("Treatment preview is available for a selected audio or video track in the installed app.");
     return studio.renderTrackTreatmentPreview(proposal.episodeId,draft,action.trackId,draft.selection?.timestampMs??0);
   }
@@ -1170,10 +1195,37 @@ export default function App() {
     queueTimelineDraftChange(nextDraft);
   }
 
-  async function startExport(practice = false, typeOverride?: ExportType, draftOverride?: TimelineDraft) {
+  const [socialBrief,setSocialBrief]=useState<{episodeId:string;startMs:number;endMs:number;text:string}>();
+  const reelSetupKey = reviewMedia?.episodeId ? "studio.clip-cameras."+reviewMedia.episodeId+"."+[...reviewMedia.cameras,...reviewMedia.audio].map(asset=>asset.id+"@"+(asset.sourceVersion??"")).join("|") : undefined;
+  function openSocialExport(episodeId: string, startMs: number, endMs: number, brief?: string, renderTitle?: string) {
+    if (activeEpisode?.id !== episodeId || timelineDraft.episodeId !== episodeId || recordingService.hasActiveCapture()) return;
+    if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs < 0 || endMs <= startMs || endMs > timelineDraft.durationMs) return;
+    const selected = selectTimelinePoint(timelineDraft, { source: "timeline", trackId: "program", timestampMs: startMs, endTimestampMs: endMs });
+    setSocialBrief(brief ? {episodeId,startMs,endMs,text:brief} : undefined);
+    queueTimelineDraftChange(selected);
+    setSelectedExportType("social-clip-placeholder");
+    setView("export");
+    if (!renderTitle || !reelSetupKey || !reviewMedia) return;
+    let setup;
+    try { setup = JSON.parse(localStorage.getItem(reelSetupKey) ?? "null"); }
+    catch { return; }
+    if (!setup?.pairs) return;
+    const microphones = selected.tracks.filter(t => t.kind==="microphone" && t.includedInProgram && !t.muted && reviewMedia.audio.some(a=>a.id===t.sourceAssetId && a.status==="ready"));
+    const cameras = selected.tracks.filter(t => t.kind==="camera" && t.includedInProgram && reviewMedia.cameras.some(a=>a.id===t.sourceAssetId && a.status==="ready"));
+    const speakerRoutes = microphones.map(t=>({microphoneId:t.id,cameraId:setup.pairs[t.id] as string}));
+    if (speakerRoutes.length<2 || new Set(speakerRoutes.map(r=>r.cameraId)).size!==speakerRoutes.length ||
+        speakerRoutes.some(r=>!cameras.some(c=>c.id===r.cameraId))) return;
+    const captionSpeakers = Object.fromEntries(microphones.map(t=>[t.id,typeof setup.captionSpeakers?.[t.id]==="string" ? setup.captionSpeakers[t.id] : t.label]));
+    const clip = {title:renderTitle.slice(0,80), speakerRoutes, captionSpeakers, burnCaptions:true, aiRankedPassage:true,
+      centerPortraitFaces:true, portrait4k:!(/\b(?:1080p|720p|no 4k)\b/i.test(brief??"")),
+      headroomReduction:Number.isFinite(setup.headroomReduction)?Math.max(0,Math.min(6,setup.headroomReduction)):3};
+    void startExport(false,"social-clip-placeholder",selected,clip);
+  }
+
+  async function startExport(practice = false, typeOverride?: ExportType, draftOverride?: TimelineDraft, clip?: import("../shared/export").SocialClipOptions) {
     const live = recordingService.getSnapshot();
     if ((live.status === "recording" || live.status === "paused") && live.session?.episodeId === activeEpisode?.id) { setWorkspaceMessage("Finish this recording with Stop before exporting the episode."); setView("recording"); return; }
-    let episodeId = recordingSnapshot.session?.episodeId ?? timelineDraft.episodeId ?? activeEpisode?.id;
+    let episodeId = (draftOverride ?? timelineDraft).episodeId ?? activeEpisode?.id ?? recordingSnapshot.session?.episodeId;
     if (!episodeId) {
       const latestEpisodes = await studio.listEpisodes();
       const latestEpisode = latestEpisodes[0];
@@ -1195,6 +1247,15 @@ export default function App() {
     const job = await exportService.start({
       episodeId,
       type: exportType,
+      burnSocialCaptions: clip?.burnCaptions,
+      aiRankedPassage:clip?.aiRankedPassage,
+      centerPortraitFaces: clip?.centerPortraitFaces,
+      portrait4k: clip?.portrait4k,
+      captionSpeakers: clip?.captionSpeakers,
+      headroomReduction: clip?.headroomReduction,
+      speakerRoutes: clip?.speakerRoutes,
+      socialSubtitles: clip?.subtitles,
+      clipTitle: clip?.title,
       qualityPreset: selectedQualityPreset,
       deviceDefaults: settings.deviceDefaults,
       draft:
@@ -1215,7 +1276,8 @@ export default function App() {
       destinationFolderPath
     });
     setExportJob(job);
-    if (job.status === "complete" && !practice) await refreshEpisodes();
+    // Refresh the shelf without reopening the live draft and discarding its session undo history.
+    if (job.status === "complete" && !practice) setEpisodes(await studio.listEpisodes());
   }
 
   async function cancelExport() {
@@ -1846,7 +1908,7 @@ export default function App() {
         </button>
 
         <nav className="nav-stack" aria-label="Studio workflow">
-          <button data-label="Episodes" aria-current={view === "home" ? "page" : undefined} className={view === "home" ? "active" : ""} onClick={() => setView("home")}><FolderOpen size={20} /><span>Episodes</span></button>
+          <button data-label="Episodes" aria-label="Episodes" title={effectiveSidebarCollapsed ? "Episodes" : undefined} aria-current={view === "home" ? "page" : undefined} className={view === "home" ? "active" : ""} onClick={() => setView("home")}><FolderOpen size={20} /><span>Episodes</span></button>
           <button data-label="Studio Setup" title={effectiveSidebarCollapsed ? "Studio Setup" : undefined} aria-current={view === "device-setup" ? "page" : undefined} className={view === "device-setup" ? "active" : ""} onClick={() => setView("device-setup")}>
             <Camera size={20} /> <span>Studio Setup</span>
           </button>
@@ -1855,11 +1917,11 @@ export default function App() {
           </button>
           <button
             data-label="Review"
-            title={reviewReady ? (effectiveSidebarCollapsed ? "Review" : undefined) : "Record an episode first"}
-            disabled={!reviewReady}
+            title={reviewReady ? "Review this episode" : "Find an episode to review"}
+            disabled={recordingService.hasActiveCapture()}
             aria-current={view === "timeline-review" ? "page" : undefined}
             className={view === "timeline-review" ? "active" : ""}
-            onClick={() => setView("timeline-review")}
+            onClick={() => reviewReady ? setView("timeline-review") : browseCloudRecordings()}
           >
             <ListVideo size={20} /> <span>Review</span>
           </button>
@@ -1921,7 +1983,12 @@ export default function App() {
           />
         )}
         {episodeActionError && <div role="alert" className="studio-notice needs-attention">{episodeActionError}</div>}
-        {view === "home" && <HomeView episodes={episodes} cameraReady={selectedCameraReady} microphoneReady={selectedMicrophoneReady} onNewEpisode={() => void startNewEpisode()} onStudioSetup={() => setView("device-setup")} onOpenEpisode={(episode) => void openEpisode(episode)} onDeleteEpisode={(episode) => void deleteEpisode(episode)} deletingEpisodeId={deletingEpisodeId} deletionBlocked={recordingService.hasActiveCapture()} />}
+        <EpisodeLibrary recordingsRequest={recordingsRequest} onReceipt={setDownloadReceipt} studio={studio} visible={view === "home"} episodes={episodes}
+          busy={recordingService.hasActiveCapture() || Boolean(deletingEpisodeId)}
+          setupReady={selectedCameraReady && selectedMicrophoneReady}
+          onSetup={() => setView("device-setup")} onCreate={() => void startNewEpisode()}
+          onDownloaded={episode => setEpisodes(rows => [episode, ...rows.filter(row => row.id !== episode.id)])}
+          onOpen={episode => void openEpisode(episode)} onDelete={episode => void deleteEpisode(episode)} />
         {view === "ai-assistant" && <StudioAiAssistant invoke={studio.aiCommand} episode={activeEpisode} localTools={{
           episode:activeEpisode,episodes, draft:timelineDraft,media:reviewMedia,loading:reviewMediaLoading,disabled:recordingService.hasActiveCapture(),
           onOpen:async id=>{const target=episodes.find(e=>e.id===id);if(!target)throw new Error("Local episode not found.");await openEpisode(target,"ai-assistant");},
@@ -1929,7 +1996,7 @@ export default function App() {
           onApply:request=>{if(recordingService.hasActiveCapture()||reviewMediaLoading||!reviewMedia||activeEpisodeRef.current?.id!==request.episodeId)throw new Error("Finish recording or loading the current episode first.");queueTimelineDraftChange(applyLocalAiEdit(timelineDraft,request,reviewMedia));},
           onApplyProposal:applyQuickLocalProposal,onPreviewProposal:studio.renderTrackTreatmentPreview?previewLocalProposal:undefined,
           saved:timelineSaveState==="saved",saveFailed:timelineSaveState==="failed",appVersion:appUpdateStatus.currentVersion,onUndoDraft:undoQuickLocalProposal,onSaveDraft:async()=>{const current=verifiedLocalRef.current;if(!current.draft.episodeId||current.draft.episodeId!==activeEpisodeRef.current?.id||recordingService.hasActiveCapture()||current.loading)throw Error("Open the current completed episode first.");await saveTimelineDraftState(current.draft);},onApplyVerified:applyVerifiedLocalAuthorization,
-          onTranscribe:reviewMode?undefined:transcribeActiveEpisodeLocally,onCancel:cancelActiveEpisodeTranscription,onVerify:verifyEpisodeOriginals,onReview:()=>setView("timeline-review")
+          onTranscribe:reviewMode?undefined:transcribeActiveEpisodeLocally,onCancel:cancelActiveEpisodeTranscription,onVerify:verifyEpisodeOriginals,onSocialExport:openSocialExport,onReview:()=>setView("timeline-review")
         }} />}
         {view === "new-episode" && <NewEpisodeView title={title} guestName={guestName} description={description} setTitle={setTitle} setGuestName={setGuestName} setDescription={setDescription} createEpisode={createEpisode} onBack={() => setView("home")} onNext={() => setView("device-setup")} />}
         {view === "device-setup" && (
@@ -2053,18 +2120,22 @@ export default function App() {
         )}
         {view === "timeline-review" && (
           <TimelineReview
+            onSocialExport={openSocialExport}
+            episodeTitle={activeEpisode?.title}
+            downloadReceipt={downloadReceipt?.episodeId===activeEpisode?.id ? downloadReceipt?.text : undefined}
+            onBrowseRecordings={browseCloudRecordings}
             draft={timelineDraft}
             media={reviewMedia}
             loading={reviewMediaLoading}
             saveState={timelineSaveState}
             onDraftChange={queueTimelineDraftChange}
-            renderAiPanel={activeEpisode&&!recordingService.hasActiveCapture()&&timelineDraft.episodeId===activeEpisode.id?close=><StudioAiAssistant key={activeEpisode.id} invoke={studio.aiCommand} episode={activeEpisode} embedded localTools={{
+            renderAiPanel={activeEpisode&&!recordingService.hasActiveCapture()&&timelineDraft.episodeId===activeEpisode.id?(close,previewPassage)=><StudioAiAssistant key={activeEpisode.id} invoke={studio.aiCommand} episode={activeEpisode} embedded localTools={{
               episode:activeEpisode,episodes:[activeEpisode],draft:timelineDraft,media:reviewMedia,loading:reviewMediaLoading,disabled:recordingService.hasActiveCapture(),
               onOpen:async id=>{if(id!==activeEpisode.id)throw new Error("Open another episode from the library first.");},
               onApply:request=>{if(recordingService.hasActiveCapture()||reviewMediaLoading||!reviewMedia||activeEpisodeRef.current?.id!==request.episodeId)throw new Error("Finish recording or loading the current episode first.");queueTimelineDraftChange(applyLocalAiEdit(timelineDraft,request,reviewMedia));},
               onApplyProposal:applyQuickLocalProposal,onPreviewProposal:studio.renderTrackTreatmentPreview?previewLocalProposal:undefined,
           saved:timelineSaveState==="saved",saveFailed:timelineSaveState==="failed",appVersion:appUpdateStatus.currentVersion,onUndoDraft:undoQuickLocalProposal,onSaveDraft:async()=>{const current=verifiedLocalRef.current;if(!current.draft.episodeId||current.draft.episodeId!==activeEpisodeRef.current?.id||recordingService.hasActiveCapture()||current.loading)throw Error("Open the current completed episode first.");await saveTimelineDraftState(current.draft);},onApplyVerified:applyVerifiedLocalAuthorization,
-          onTranscribe:reviewMode?undefined:transcribeActiveEpisodeLocally,onCancel:cancelActiveEpisodeTranscription,onVerify:verifyEpisodeOriginals,onReview:close
+          onTranscribe:reviewMode?undefined:transcribeActiveEpisodeLocally,onCancel:cancelActiveEpisodeTranscription,onVerify:verifyEpisodeOriginals,onSocialExport:openSocialExport,onPreviewPassage:previewPassage,onReview:close
             }} />:undefined}
             onSaveDraft={() => void saveApprovedTimelineDraft()}
             onExport={async () => {
@@ -2108,7 +2179,7 @@ export default function App() {
             qualityPreset={selectedQualityPreset}
             job={exportJob}
             mediaToolsStatus={mediaToolsStatus}
-            selectedRangeMs={timelineDraft.selection?.endTimestampMs === undefined ? undefined : timelineDraft.selection.endTimestampMs - timelineDraft.selection.timestampMs}
+            selectedRangeMs={timelineDraft.selection?.endTimestampMs === undefined ? undefined : getTimelineKeepRanges(timelineDraft).reduce((ms,range)=>ms+Math.max(0,Math.min(timelineDraft.selection!.endTimestampMs!,range.endMs)-Math.max(timelineDraft.selection!.timestampMs,range.startMs)),0)}
             includeCameraMasters={includeCameraMasters}
             includeAudioMasters={includeAudioMasters}
             masteringMode={exportMasteringMode}
@@ -2121,7 +2192,19 @@ export default function App() {
             onAudioMastersChange={setIncludeAudioMasters}
             onMasteringModeChange={setExportMasteringMode}
             onChooseDestination={() => void chooseExportDestinationFolder()}
-            onStartExport={() => void startExport(reviewMode)}
+            initialBrief={socialBrief && socialBrief.episodeId===timelineDraft.episodeId && socialBrief.startMs===timelineDraft.selection?.timestampMs && socialBrief.endMs===timelineDraft.selection?.endTimestampMs ? socialBrief.text : undefined}
+            hasCaptions={timelineDraft.captions.length>0}
+            socialCameras={timelineDraft.tracks.filter(track => track.kind === "camera" && track.includedInProgram && reviewMedia?.cameras.some(camera => camera.id === track.sourceAssetId && camera.status === "ready")).map(track=>({...track,posterUrl:reviewMedia?.cameras.find(camera=>camera.id===track.sourceAssetId)?.posterUrl}))}
+            socialMicrophones={timelineDraft.tracks.filter(track=>track.kind === "microphone" && track.includedInProgram && !track.muted && reviewMedia?.audio.some(mic=>mic.id === track.sourceAssetId && mic.status === "ready"))}
+            setupKey={reelSetupKey}
+            onStartExport={(clip) => {
+              const {cameraId,framing} = clip ?? {};
+              const draft = selectedExportType === "social-clip-placeholder" && cameraId
+                ? addCameraDecision({ ...timelineDraft, cameraDecisions: [] }, cameraId, "manual", "Camera chosen for this social clip")
+                : timelineDraft;
+              const framed = framing && Object.keys(framing).length ? { ...draft, tracks: draft.tracks.map(track => track.kind === "camera" && Number.isFinite(framing[track.id]) ? {...track, positionX: Math.max(-100,Math.min(100,framing[track.id]))} : track) } : draft;
+              void startExport(reviewMode, selectedExportType, framed, clip);
+            }}
             onCancelExport={() => void cancelExport()}
             onOpenFolder={() => void openExportFolder()}
             onBackToReview={() => setView("timeline-review")}
@@ -2282,78 +2365,6 @@ function FirstRunSetup({ onClose, onStartSetup, onHardwareTest }: { onClose: (pr
         </Button>
       </div>
     </section>
-  );
-}
-
-function HomeView({ episodes, cameraReady, microphoneReady, onNewEpisode, onStudioSetup, onOpenEpisode, onDeleteEpisode, deletingEpisodeId, deletionBlocked }: { episodes: EpisodeMetadata[]; cameraReady: boolean; microphoneReady: boolean; onNewEpisode: () => void; onStudioSetup: () => void; onOpenEpisode: (episode: EpisodeMetadata) => void; onDeleteEpisode: (episode: EpisodeMetadata) => void; deletingEpisodeId?: string; deletionBlocked: boolean }) {
-  return (
-    <div className="view-stack episode-home">
-      <section className="hero-panel">
-        <div>
-          <p className="signature">What About It · Studio</p>
-          <h2>Ready when you are.</h2>
-          <p className="hero-copy">Your episodes, from the first take to the finished edit.</p>
-          <Button variant="primary" icon={<Plus size={24} />} onClick={onNewEpisode}>
-            New Episode
-          </Button>
-        </div>
-        <CameraPreviewWall />
-      </section>
-
-      <section className="split-row">
-        <div className="panel">
-          <div className="panel-heading">
-            <h3>Recent Episodes</h3>
-            <FolderOpen size={22} />
-          </div>
-          {episodes.length === 0 ? (
-            <div className="empty-state-card">
-              <FolderOpen size={28} aria-hidden="true" />
-              <h4>No episodes yet</h4>
-              <p>Create your first episode using New Episode above.</p>
-            </div>
-          ) : (
-            <div className="episode-list">
-              {episodes.map((episode) => (
-                <div className="episode-library-row" key={episode.id}>
-                <button type="button" className="episode-card" onClick={() => onOpenEpisode(episode)} title={`Open ${episode.title}`} disabled={Boolean(deletingEpisodeId)}>
-                  <div>
-                    <h4>{episode.title}</h4>
-                    <p>
-                      {episode.guestName || "Solo episode"} · {new Date(episode.updatedAt).toLocaleString()}{episode.durationMs ? ` · ${Math.ceil(episode.durationMs / 60000)} min recorded` : ""}
-                    </p>
-                  </div>
-                  <span>{episode.resumeAvailable ? (episode.status === "recorded" || episode.status === "exported" ? "Saved — can resume" : "Paused — resume") : episode.status === "draft" ? "New episode" : episode.status === "recorded" ? "Recorded" : episode.status === "exported" ? "Exported" : "Ready"}</span>
-                </button>
-                <button type="button" className="episode-delete" aria-label={`Delete episode ${episode.title}`} title="Permanently delete this local episode" disabled={deletionBlocked || Boolean(deletingEpisodeId)} onClick={() => onDeleteEpisode(episode)}>
-                  <Trash2 size={17} aria-hidden="true" /> {deletingEpisodeId === episode.id ? "Deleting…" : "Delete"}
-                </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="panel locked-panel">
-          <div className="panel-heading">
-            <h3>Studio Checklist</h3>
-            <Wand2 size={22} />
-          </div>
-          <div className="locked-tools">
-            <span className={cameraReady ? "ready" : "needs-attention"}>
-              <Camera size={18} /> {cameraReady ? "Camera 1 is connected" : "Camera 1 needs a quick check"}
-            </span>
-            <span className={microphoneReady ? "ready" : "needs-attention"}>
-              <Mic2 size={18} /> {microphoneReady ? "Morgan Mic is connected" : "Morgan Mic needs a quick check"}
-            </span>
-          </div>
-          <p>Device selections are saved. Recording checks your inputs and storage before capture.</p>
-          <Button variant="secondary" icon={<ArrowRight size={20} />} onClick={onStudioSetup}>
-            {cameraReady && microphoneReady ? "Review Studio Setup" : "Check Studio Setup"}
-          </Button>
-        </div>
-      </section>
-    </div>
   );
 }
 
@@ -3031,14 +3042,4 @@ function getLessonCopy(lesson: string) {
   if (lesson.includes("camera")) return "Plug the camera in first, then choose it for Camera 1, Camera 2, or Camera 3.";
   if (lesson.includes("microphone")) return "Pick Morgan Mic first so the app knows which voice matters most.";
   return "Use headphones during recording so the microphones do not hear the show audio.";
-}
-
-function CameraPreviewWall() {
-  return (
-    <div className="preview-wall" aria-label="Branded empty camera preview placeholders">
-      {["Camera 1", "Camera 2", "Camera 3"].map((label) => (
-        <CameraPreview label={label} key={label} />
-      ))}
-    </div>
-  );
 }

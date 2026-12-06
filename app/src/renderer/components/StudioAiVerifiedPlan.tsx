@@ -1,3 +1,4 @@
+import {StudioAiQuestions} from "./StudioAiQuestions";
 import type {LocalEpisodeAck,SharedCapability} from "../../shared/studio-ai-local-context";
 import type {StudioDraft} from "../../shared/studio-ai-v26-types";
 import {useEffect,useRef,useState} from "react";
@@ -83,8 +84,13 @@ export function StudioAiVerifiedPlan({tools,invoke,signedIn,initialRequest=""}:{
  <label className="studio-ai-checkbox"><input type="checkbox" checked={shareTranscript} disabled={busy||modelPending} onChange={e=>setShareTranscript(e.target.checked)}/>Share saved captions (selected complete cues when a range is selected; at most 60 cues / 16,000 characters)</label>
  <label className="studio-ai-checkbox"><input type="checkbox" checked={reviewCut} disabled={busy||modelPending} onChange={e=>setReviewCut(e.target.checked)}/>Allow proposals for the exact selected source range as a reviewed cut; applying still requires approval</label>
  <details><summary>Confirm who is on each camera and microphone</summary><p>Leave unknown roles unassigned. The AI cannot establish speaking or reactions from camera numbers.</p>
- {(["Morgan","Guest"] as const).flatMap(speaker=>(["camera","mic"] as const).map(kind=><label key={speaker+kind}>{speaker} {kind==="mic"?"microphone":"camera"}<select value={roles[speaker+"-"+kind]??""} disabled={busy||modelPending} onChange={e=>setRoles(v=>({...v,[speaker+"-"+kind]:e.target.value}))}><option value="">Unassigned</option>{draft?.tracks.filter(t=>t.includedInProgram&&t.kind===(kind==="mic"?"microphone":"camera")&&t.sourceAssetId).map(t=><option key={t.id} value={t.sourceAssetId}>{t.label}</option>)}</select></label>))}
- <label>Two-person wide camera<select value={roles.wide??""} disabled={busy||modelPending} onChange={e=>setRoles(v=>({...v,wide:e.target.value}))}><option value="">Unassigned</option>{draft?.tracks.filter(t=>t.includedInProgram&&t.kind==="camera"&&t.sourceAssetId).map(t=><option key={t.id} value={t.sourceAssetId}>{t.label}</option>)}</select></label></details>
+ <StudioAiQuestions busy={busy||modelPending} questions={["Morgan-camera","Morgan-mic","Guest-camera","Guest-mic","wide"].map(key=>{
+   const [speaker,kind]=key.split("-");
+   const label=key==="wide"?"Wide camera":speaker+" "+(kind==="mic"?"microphone":"camera");
+   return {label,prompt:key==="wide"?"Which camera shows both speakers?":"Which "+(kind==="mic"?"microphone recorded ":"camera shows ")+speaker+"?",value:roles[key]??"",
+     choices:[...(draft?.tracks??[]).filter(t=>t.includedInProgram&&t.kind===(kind==="mic"?"microphone":"camera")&&t.sourceAssetId).map(t=>({id:t.sourceAssetId!,label:t.label})),{id:"",label:"Leave unassigned"}],
+     answer:(id:string)=>setRoles(v=>({...v,[key]:id}))};
+ })}/></details>
  <button type="button" disabled={!ready||busy||modelPending} onClick={register}>{localEpisode?"Review and update shared snapshot":"Review and share episode context"}</button>
  {localEpisode&&<><p>Shared transcript coverage: {(localEpisode.coverage.covered_ticks/90000).toFixed(1)} of {(localEpisode.coverage.duration_ticks/90000).toFixed(1)} seconds. {localEpisode.draft_revision!==String(draft?.version)?"The draft changed. Share a new snapshot before asking for edits.":"Questions and proposals use this episode."}</p><button type="button" disabled={busy||modelPending} onClick={()=>removeContext("revoke")}>Revoke shared context</button><button type="button" disabled={busy||modelPending} onClick={()=>removeContext("delete")}>Delete shared context</button></>}
  </details>

@@ -8,7 +8,7 @@ type RangeCut={kind:"range-cut";episodeId:string;draftVersion:number;startMs:num
 type GainEdit={kind:"gain";episodeId:string;draftVersion:number;trackId:string;assetId:string;sourceVersion:string;amount:number};
 export type LocalAction=LocalAiEdit|CaptionTextEdit|RangeCut|GainEdit;
 export type LocalProposal={episodeId:string;draftVersion:number;actions:LocalAction[];labels:string[];request:string;sourceIdentity:string};
-export type LocalAnswer={message:string;proposal?:LocalProposal};
+export type LocalAnswer={message:string;proposal?:LocalProposal;needsModel?:boolean};
 const normal=(s:string)=>s.toLowerCase().replace(/\bone\b/g,"1").replace(/\btwo\b/g,"2").replace(/\bthree\b/g,"3").replace(/[^a-z0-9]+/g," ").trim();
 const clock=(ms:number)=>Math.floor(ms/60000)+":"+String(Math.floor(ms/1000)%60).padStart(2,"0");
 const error=(message:string):LocalAnswer=>({message});
@@ -33,7 +33,7 @@ function splitLocalClauses(text:string){
   const c=text[i];
   if(close){if(c===close)close="";continue;}
   if(c==='"'||c==="“"){close=c==="“"?"”":'"';continue;}
-  const sep=c===";"||c==="\n"?c:/^\s+and\s+(?=(?:brighten|darken|clean|reduce|switch|cut|remove|change|turn|set)\b)/i.exec(text.slice(i))?.[0];
+  const sep=c===";"||c==="\n"?c:/^(?:,\s*|\s+)(?:and then|then|and)\s+(?=(?:start|show|enhance|sharpen|brighten|darken|clean|reduce|switch|cut|remove|change|turn|set)\b)/i.exec(text.slice(i))?.[0];
   if(sep){out.push(text.slice(start,i).trim());i+=sep.length-1;start=i+1;}
  }
  out.push(text.slice(start).trim());return close?[]:out;
@@ -61,7 +61,16 @@ export function planLocalRequest(request:string,draft:TimelineDraft,media:Review
  if(!clauses.length||clauses.length>5||clauses.some(x=>!x))return error("Review one to five complete edits; quote exact captions.");
  const common={episodeId:draft.episodeId,draftVersion:draft.version};
  const used=new Set<string>();
- for(const clause of clauses){
+ for(const rawClause of clauses){
+  let clause=rawClause;
+  const spoken=/^(?:start on|switch to|cut to|show)\s+(cam(?:era)?\s+[123])\s+(?:when\s+(?:(?:she|he|they|someone|the host|the guest)\s+)?(?:says?\s+)?|on\s+)(?:the line\s+)?["“]([^"”]+)["”]$/i.exec(clause);
+  if(spoken){
+   const normalize=(s:string)=>s.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim();
+   const phrase=normalize(spoken[2]);
+   const matches=phrase?draft.captions.filter(c=>(" "+normalize(c.text)+" ").includes(" "+phrase+" ")):[];
+   if(matches.length!==1)return error(matches.length?"That line occurs more than once. Give a longer quote or a source time.":"I couldn’t find that line. Choose its wording in the transcript or give a source time.");
+   clause="switch to "+spoken[1].replace(/^cam\s+/i,"Camera ")+" at "+matches[0].startMs/1000;
+  }
   const selected=/^(?:cut|remove|delete) (?:that (?:part|section)|(?:the )?selected (?:part|section|range)|(?:the )?selection)$/i.test(clause);
   const interval=/^(?:cut|remove|delete)(?: from)? (\d+(?::\d+){0,2}(?:\.\d+)?) (?:to|through) (\d+(?::\d+){0,2}(?:\.\d+)?)$/i.exec(clause);
   if(selected||interval){
@@ -81,18 +90,32 @@ export function planLocalRequest(request:string,draft:TimelineDraft,media:Review
    else{actions.push({...common,kind:"cut",cue});labels.push("Remove "+clock(cue.startMs)+"–"+clock(cue.endMs)+": "+cue.text);}
    continue;
   }
-  const camera=/^switch(?: camera)? to (.+?) at (\d+(?::\d+){0,2}(?:\.\d+)?)\s*(?:seconds?|s)?$/i.exec(clause);
+  const finish=/^(?:enhance|sharpen|apply a (?:gentle|stronger) finish to) (camera (?:[123]|one|two|three))$|^make (camera (?:[123]|one|two|three)) look (?:hd|sharper)$/i.exec(clause);
+  if(finish){
+    const found=resolveTrack(draft,media,finish[1]||finish[2],"video");
+    if(!found||found.track.kind!=="camera")return error("Choose an available camera.");
+    const {track,asset}=found;
+    const key="finish:"+track.id;
+    if(used.has(key))return error("Choose each camera once.");
+    if(draft.keyframes.some(k=>k.trackId===track.id&&["denoise","sharpness","contrast","saturation"].includes(k.property)))return error("This camera already has animated picture settings. Review those settings first.");
+    used.add(key);
+    const stronger = /^apply a stronger finish/i.test(clause);
+    actions.push({...common,...(stronger ? {detail:"stronger" as const} : {}),kind:"picture-finish",trackId:track.id,assetId:asset.id,sourceVersion:asset.sourceVersion!});
+    labels.push(track.label+(stronger ? " · stronger detail, contrast at 106% and saturation at 104%." : " · gentle denoise and sharpening, with contrast at 102% and saturation at 101%."));
+    continue;
+  }
+  const camera=/^(?:switch(?: camera)? to|cut to|start on|show) (.+?) at (\d+(?::\d+){0,2}(?:\.\d+)?)\s*(?:seconds?|s)?$/i.exec(clause);
   const brightness=/^(brighten|darken)\s+(.+?)(?:\s+(?:by\s+)?(\d+(?:\.\d+)?)(?:\s*%)?|\s+(a little|slightly))?$/i.exec(clause);
   const noise=/^(?:clean(?: up)?\s+(.+?)|reduce (?:background )?noise (?:on|from|in)\s+(.+?))(?:\s+(?:to|by)\s+(\d+(?:\.\d+)?)(?:\s*%)?)?$/i.exec(clause);
   const gain=/^set (.+?) (?:gain|volume) to (\d+(?:\.\d+)?)(%|x)?$/i.exec(clause);
   const turn=/^turn (?:the )?(.+?) (up|down)(?: by (\d+(?:\.\d+)?)%)?$/i.exec(clause)??/^turn (up|down) (?:the )?(.+?)(?: by (\d+(?:\.\d+)?)%)?$/i.exec(clause)?.map((v,i,a)=>i===1?a[2]:i===2?a[1]:v);
-  const match=camera??brightness??noise??gain??turn;if(!match)return error("I can find saved captions, cut a selected or explicit source range, adjust a named camera or microphone, and switch cameras. Open AI reels for a portrait export. No changes were made.");
+  const match=camera??brightness??noise??gain??turn;if(!match)return {needsModel:true,message:"I can cut a quoted passage, switch cameras at a source time, or adjust a track. For a broader edit, ask the episode AI to work out a plan."};
   const target=camera?camera[1]:brightness?brightness[2]:(gain?.[1]??turn?.[1]??noise?.[1]??noise?.[2]??"");
   const found=resolveTrack(draft,media,target,noise||gain||turn?"audio":"video");
   if(!found)return error("I could not uniquely match "+target+" to a ready local track. Use its exact label in Local files.");
   const {track,asset}=found,base={...common,trackId:track.id,assetId:asset.id,sourceVersion:asset.sourceVersion!};
-  const key=(camera?"camera":gain||turn?"gain":noise?"audio":"video")+":"+track.id;
-  if(used.has(key))return error("Review repeated changes to the same track separately.");used.add(key);
+  const key=camera?"camera-time:"+sourceTime(camera[2]):(gain||turn?"gain":noise?"audio":"video")+":"+track.id;
+  if(used.has(key))return error(camera?"Choose one camera for each cut time.":"Review repeated changes to the same track separately.");used.add(key);
   if(camera){const time=sourceTime(camera[2]);if(track.kind!=="camera"||!track.includedInProgram||!Number.isSafeInteger(time)||time<0||time>=draft.durationMs)return error("Choose an available camera and source time inside the episode.");actions.push({...base,kind:"camera",timestampMs:time});labels.push("Switch to "+track.label+" at "+clock(time));}
   else if(gain||turn){
    const amount=gain?(gain[3]==="%"?Number(gain[2]):Number(gain[2])*100):track.volume*(1+(turn![2].toLowerCase()==="up"?1:-1)*Number(turn![3]??10)/100);

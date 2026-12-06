@@ -1,3 +1,4 @@
+import { SavedEpisodeReels } from "./SavedEpisodeReels";
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
 import {
   ArrowLeftToLine,
@@ -79,17 +80,21 @@ import { TimelineCaptionPanel } from "./TimelineCaptionPanel";
 import { TimelineMediaSetup } from "./TimelineMediaSetup";
 
 interface TimelineReviewProps {
+  episodeTitle?: string;
+  downloadReceipt?: string;
+  onBrowseRecordings?: () => void;
   draft: TimelineDraft;
   media?: ReviewMediaInventory;
   loading?: boolean;
   saveState?: "saved" | "saving" | "failed";
   onDraftChange: (draft: TimelineDraft) => void;
   onSaveDraft: () => void;
+  onSocialExport?: (episodeId:string,start:number,end:number)=>void;
   onExport: () => void;
   onOpenEpisodeFolder?: () => void;
   onAutoEdit: () => void;
   onAskAi?: () => void;
-  renderAiPanel?: (close: () => void) => ReactNode;
+  renderAiPanel?: (close: () => void, previewPassage: (start: number, end: number) => void) => ReactNode;
   onImportMedia?: (slot: ReviewMediaImportSlot) => Promise<string>;
   importProgress?: ReviewMediaImportProgress;
   onCancelImport?: (slot: ReviewMediaImportSlot) => Promise<void>;
@@ -145,12 +150,14 @@ function closeReviewWorkspaceMenu(control: HTMLElement) {
 }
 
 export function TimelineReview({
+  episodeTitle,downloadReceipt,onBrowseRecordings,
   draft,
   media,
   loading = false,
   saveState = "saved",
   onDraftChange,
   onSaveDraft,
+  onSocialExport,
   onExport,
   onOpenEpisodeFolder,
   onAutoEdit,
@@ -195,8 +202,9 @@ export function TimelineReview({
     window.addEventListener("keydown", exit);
     return () => window.removeEventListener("keydown", exit);
   }, [monitorMaximized]);
-  const [inspectorPanel, setInspectorPanel] = useState<"video" | "audio" | "captions" | "media">(() => draft.tracks.find((track) => track.id === draft.selectedTrackId)?.kind === "microphone" ? "audio" : "video");
+  const [inspectorPanel, setInspectorPanel] = useState<"video" | "audio" | "captions" | "media" | "reels">(() => draft.tracks.find((track) => track.id === draft.selectedTrackId)?.kind === "microphone" ? "audio" : "video");
   const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [dismissedTransfer,setDismissedTransfer] = useState<string>();
   const [aiEpisodeId,setAiEpisodeId]=useState<string>();
   const aiTrigger=useRef<HTMLButtonElement>(null);
   const aiPanel=useRef<HTMLElement>(null);
@@ -222,6 +230,7 @@ export function TimelineReview({
   const multicamVideoRefs = useRef(new Map<string, HTMLVideoElement>());
   const timelineViewportRef = useRef<HTMLDivElement>(null);
   const resumePlaybackRef = useRef(false);
+  const passageEndMsRef = useRef<number | undefined>(undefined);
   const pendingPreviewSeekMsRef = useRef<number | undefined>(undefined);
   const boundarySyncRef = useRef<() => void>(() => undefined);
   const programMode = selectedVideoId === "program";
@@ -294,6 +303,8 @@ export function TimelineReview({
   const readyCameraCount = media?.cameras.filter((asset) => asset.status === "ready").length ?? 0;
   const readyMicCount = media?.audio.filter((asset) => asset.status === "ready").length ?? 0;
   const hasPlayableProgram = Boolean(media?.hasPlayableProgram);
+  const showMonitor = hasPlayableProgram || Boolean(media?.cameras.some(camera => camera.status==="ready" && camera.playbackUrl));
+  const hasSourceAudio = media?.audio.some(track=>track.status==="ready");
   const programIsEmpty = programMode && draft.durationMs > 0 && getTimelineKeepRanges(draft).length === 0;
   const hasSelectedRange = draft.selection?.endTimestampMs !== undefined && rangeEndMs > rangeStartMs;
   const activeCaption = draft.captions.find((caption) => playheadMs >= caption.startMs && playheadMs < caption.endMs && caption.text.trim());
@@ -419,7 +430,16 @@ export function TimelineReview({
     []
   );
 
-  function seek(timestampMs: number) {
+  function playReviewedPassage(start: number, end: number) {
+    const from = programMode ? getNextPlayableTimelineTime(draft, start) : start;
+    if (from === undefined || from >= end) return;
+    seek(from);
+    passageEndMsRef.current = end;
+    void playSelectedVideo(from);
+  }
+
+  function seek(timestampMs: number, preservePassage = false) {
+    if (!preservePassage) passageEndMsRef.current = undefined;
     const safeTimestamp = Math.max(0, Math.min(timestampMs, draft.durationMs || timestampMs));
     // Ignore old media-clock events until the requested video position settles.
     pendingPreviewSeekMsRef.current = safeTimestamp;
@@ -556,12 +576,12 @@ export function TimelineReview({
     onDraftChange(setTimelineRange(draft, nextStart, playheadMs, selectedTrack?.id));
   }
 
-  async function playSelectedVideo() {
+  async function playSelectedVideo(fromMs=playheadMs) {
     const video = videoRef.current;
     if (!video) return;
-    const nextPlayable = programMode && !programIsEmpty ? getNextPlayableTimelineTime(draft, playheadMs) : playheadMs;
+    const nextPlayable = programMode && !programIsEmpty ? getNextPlayableTimelineTime(draft, fromMs) : fromMs;
     if (nextPlayable === undefined) return;
-    if (nextPlayable !== playheadMs) seek(nextPlayable);
+    if (nextPlayable !== fromMs) seek(nextPlayable, true);
     setReviewMonitorGain(video, 0, audioOutputId);
     resumeReviewMonitor();
     let useStems = false;
@@ -613,6 +633,8 @@ export function TimelineReview({
   }
 
   function pauseSelectedVideo() {
+    resumePlaybackRef.current = false;
+    passageEndMsRef.current = undefined;
     for (const video of previewVideoRefs.current.values()) {
       if (!video.paused) video.pause();
     }
@@ -700,13 +722,22 @@ export function TimelineReview({
     if (!video) return;
     if (pendingPreviewSeekMsRef.current !== undefined) return;
     const timelineTime = Math.max(0, Math.round(video.currentTime * 1000 - selectedVideoOffsetMs));
+    const passageEnd = passageEndMsRef.current;
+    if (passageEnd !== undefined && timelineTime >= passageEnd) {
+      pauseSelectedVideo();
+      seek(passageEnd);
+      return;
+    }
     const nextPlayable = programMode && !programIsEmpty ? getNextPlayableTimelineTime(draft, timelineTime) : timelineTime;
     if (programMode && nextPlayable === undefined) {
       pauseSelectedVideo();
       return;
     }
     if (programMode && nextPlayable !== undefined && nextPlayable !== timelineTime) {
-      seek(nextPlayable);
+      if (passageEnd !== undefined && nextPlayable >= passageEnd) {
+        pauseSelectedVideo();
+        seek(passageEnd);
+      } else seek(nextPlayable, true);
       return;
     }
     resumePlaybackRef.current = !video.paused;
@@ -813,7 +844,7 @@ export function TimelineReview({
   useEffect(() => {
     function handleEditorKey(event: KeyboardEvent) {
       const target = event.target;
-      if (target instanceof Element && (target.closest('.review-ai-dock, [role="dialog"][aria-modal="true"]') || target.matches("input, select, textarea, [contenteditable='true']"))) return;
+      if (target instanceof Element && (target.closest('.review-ai-dock, [role="dialog"][aria-modal="true"]') || target.closest("input, select, textarea, video[controls], audio[controls], [contenteditable='true']"))) return;
       if (event.key === "Escape" && target instanceof Element) {
         const menu = target.closest<HTMLDetailsElement>(".review-file-menu[open], .review-workspace-menu[open]");
         if (menu) {
@@ -900,7 +931,7 @@ export function TimelineReview({
   }
 
   return (
-    <section className={`timeline-review edit-studio ${hasPlayableProgram ? "" : "edit-studio--empty"} ${inspectorOpen || aiVisible ? "" : "inspector-hidden"} ${!aiVisible && (inspectorPanel === "media" || inspectorPanel === "captions") ? "inspector-wide" : ""} ${aiVisible ? "ai-review-open" : ""} ${advancedEditing ? "advanced-editing" : "simple-editing"}`} data-episode-id={draft.episodeId}>
+    <section className={`timeline-review edit-studio ${hasPlayableProgram ? "" : "edit-studio--empty"} ${showMonitor ? "" : "edit-studio--no-monitor"} ${inspectorOpen || aiVisible ? "" : "inspector-hidden"} ${!aiVisible && (inspectorPanel === "media" || inspectorPanel === "captions" || inspectorPanel === "reels") ? "inspector-wide" : ""} ${aiVisible ? "ai-review-open" : ""} ${advancedEditing ? "advanced-editing" : "simple-editing"}`} data-episode-id={draft.episodeId}>
       <header className="edit-studio-bar">
         <div className="edit-studio-title">
           <strong>Episode editor</strong>
@@ -916,6 +947,7 @@ export function TimelineReview({
           <details className="review-file-menu" name="review-top-menu" ref={fileMenuRef}>
             <summary>File</summary>
             <div className="review-file-menu-popover" role="menu" aria-label="Review file actions">
+                {downloadReceipt && <p>{downloadReceipt}</p>}
               <button type="button" role="menuitem" onClick={() => { fileMenuRef.current?.removeAttribute("open"); onSaveDraft(); }}>
                 <Save size={15} /> <span><strong>Save project</strong><small>Ctrl+S</small></span>
               </button>
@@ -962,8 +994,10 @@ export function TimelineReview({
         </div>
       </header>
 
-      <section className="edit-studio-workspace">
+      {showMonitor && <section className="edit-studio-workspace">
         <div className={`edit-source-monitor${monitorMaximized ? " is-maximized" : ""}`}>
+          {downloadReceipt && hasPlayableProgram && dismissedTransfer!==draft.episodeId+downloadReceipt &&
+            <div className="review-download-status" role="status"><span>{downloadReceipt}</span><button type="button" aria-label="Dismiss download details" onClick={()=>setDismissedTransfer(draft.episodeId+downloadReceipt)}>×</button></div>}
           <div className="panel-heading">
             <div>
               <span>Source monitor</span>
@@ -1224,7 +1258,7 @@ export function TimelineReview({
 
         {hasPlayableProgram ? <aside className="edit-track-inspector" aria-label="Review panels" hidden={!inspectorOpen||aiVisible}>
           <nav className="review-panel-tabs" aria-label="Review panels">
-            {(["video", "audio", "captions", "media"] as const).map((panel) => (
+            {(["video", "audio", "captions", "media","reels"] as const).filter(panel=>panel!=="reels" || window.studio?.listSavedSocialClips).map((panel) => (
               <button type="button" aria-pressed={inspectorPanel === panel} key={panel} onClick={() => {
                 setInspectorPanel(panel);
                 if (panel === "audio" && firstMicrophoneTrack && inspectorTrack.kind !== "microphone") selectTrack(firstMicrophoneTrack.id);
@@ -1248,6 +1282,26 @@ export function TimelineReview({
               <button type="button" className="danger" onClick={() => onDraftChange(removeTimelineTitle(draft, activeTitle.id))}><Trash2 size={16} /> Delete title</button>
             </section>
           ) : null}
+          {inspectorPanel === "video" && draft.cameraDecisions.length > 0 ? (
+        <details className="review-camera-plan">
+          <summary>Episode camera plan ({draft.cameraDecisions.length})</summary>
+          <div className="panel-heading">
+            <button type="button" className="danger" onClick={() => onDraftChange(clearProgramCameraCuts(draft))} title="Clear Program camera selections for the episode">
+              <Trash2 size={16} /> Clear camera cuts
+            </button>
+          </div>
+          {draft.cameraDecisions.map((decision) => (
+            <div key={decision.id}>
+              <strong>{draft.tracks.find((track) => track.id === decision.cameraTrackId)?.label ?? "Camera"}</strong>
+              <span>
+                {formatRecordingTime(decision.startMs)} - {decision.source === "auto" ? "Auto Edit" : "Manual"}
+              </span>
+              <small>{decision.reason}</small>
+            </div>
+          ))}
+        </details>
+      ) : null}
+
           <TrackInspector
             track={inspectorTrack}
             tracks={editableTracks}
@@ -1278,12 +1332,17 @@ export function TimelineReview({
             audioAuditionMode={allRecordedMicrophonesSilent ? "unavailable" : useProgramStemMix ? (stemMixActive || !isPlaying ? "live-stems" : "program-fallback") : "program-fallback"}
           />
           </section>
+          {inspectorPanel==="reels" && draft.episodeId && <SavedEpisodeReels key={draft.episodeId} episodeId={draft.episodeId} onPlay={pauseSelectedVideo} onSource={(start,end)=>{
+            pauseSelectedVideo();seek(start);setInspectorPanel("captions");
+            onDraftChange(selectTimelinePoint(selectTimelineTrack(draft,"program"),{source:"timeline",trackId:"program",timestampMs:start,endTimestampMs:end}));
+          }}/>}
           <section className="review-panel-content" aria-label="Media sources" hidden={inspectorPanel !== "media"}>
             <h3>Episode media</h3>
             <TimelineMediaSetup media={media} importProgress={importProgress} onImportMedia={onImportMedia} onCancelImport={onCancelImport} onAutoSync={onAutoSync} onRelinkMedia={onRelinkMedia} onVerifyOriginals={onVerifyOriginals} onGetEpisodeStorage={onGetEpisodeStorage} onCleanupEpisodeStorage={onCleanupEpisodeStorage} />
           </section>
           <section className="review-panel-content" aria-label="Captions and transcript" hidden={inspectorPanel !== "captions"}>
-            <TimelineCaptionPanel embedded
+            <TimelineCaptionPanel embedded onSocialExport={onSocialExport}
+                onPlayPassage={playReviewedPassage}
                 draft={draft}
                 playheadMs={playheadMs}
                 rangeStartMs={rangeStartMs}
@@ -1297,14 +1356,27 @@ export function TimelineReview({
               />
           </section>
         </aside> : null}
-        {aiVisible&&<aside id="review-ai-dock" ref={aiPanel} className="review-ai-dock" aria-label="Episode AI assistant" onKeyDown={event=>{if(event.key==="Escape"){event.preventDefault();event.stopPropagation();closeAi();}}}>
+      </section>}
+
+      {aiVisible&&<aside id="review-ai-dock" ref={aiPanel} className="review-ai-dock" aria-label="Episode AI assistant" onKeyDown={event=>{if(event.key==="Escape"){event.preventDefault();event.stopPropagation();closeAi();}}}>
           <div className="review-ai-dock-title"><span><Sparkles size={15} aria-hidden="true"/> Episode AI</span><button data-review-ai-close type="button" aria-label="Close AI assistant" title="Close AI (Esc)" onClick={closeAi}>×</button></div>
-          {renderAiPanel?.(closeAi)}
-        </aside>}
-      </section>
+          {renderAiPanel?.(closeAi, playReviewedPassage)}
+      </aside>}
 
       {!hasPlayableProgram ? (
-        <section className="edit-empty-media-setup">
+        <section className="edit-empty-media-setup" aria-label="Review media workspace">
+          <header className="empty-review-heading">
+            <div><h2>{episodeTitle || "Episode media"}</h2>
+              <p>{downloadReceipt || (hasSourceAudio || showMonitor ? "Source tracks are available. The program video is missing." : "This project has no playable recording on this computer.")}</p>
+            </div>
+            {onBrowseRecordings && <button type="button" onClick={onBrowseRecordings}>Find cloud recordings</button>}
+          </header>
+          {Boolean(media?.missingRecordedTracks?.length) && <section className="missing-track-inventory" aria-label="Missing recorded files">
+            <h3>Recordings listed in this project</h3>
+            <p>These files are missing on this computer.</p>
+            <ul>{media?.missingRecordedTracks?.map(track => <li key={track.id}>{track.label}<small>{new Intl.NumberFormat(undefined,{style:"unit",unit:"megabyte",maximumFractionDigits:1}).format(track.sourceBytes / 1_000_000)}</small></li>)}</ul>
+            <p>On the computer with the originals, open <strong>Collaborate / Sync</strong>, choose <strong>Back up everything</strong>, then <strong>Back up episode</strong>. When it finishes, refresh Episodes here to download the media.</p>
+          </section>}
           <TimelineMediaSetup media={media} importProgress={importProgress} onImportMedia={onImportMedia} onCancelImport={onCancelImport} onAutoSync={onAutoSync} onRelinkMedia={onRelinkMedia} onVerifyOriginals={onVerifyOriginals} onGetEpisodeStorage={onGetEpisodeStorage} onCleanupEpisodeStorage={onCleanupEpisodeStorage} />
         </section>
       ) : (
@@ -1464,26 +1536,6 @@ export function TimelineReview({
       </div>
         </>
       )}
-
-      {draft.cameraDecisions.length > 0 ? (
-        <section className="camera-decision-panel">
-          <div className="panel-heading">
-            <h3>Episode camera plan</h3>
-            <button type="button" className="danger" onClick={() => onDraftChange(clearProgramCameraCuts(draft))} title="Remove only Program camera selections; keep trims, audio, titles, and other edits">
-              <Trash2 size={16} /> Clear camera cuts
-            </button>
-          </div>
-          {draft.cameraDecisions.map((decision) => (
-            <div key={decision.id}>
-              <strong>{draft.tracks.find((track) => track.id === decision.cameraTrackId)?.label ?? "Camera"}</strong>
-              <span>
-                {formatRecordingTime(decision.startMs)} - {decision.source === "auto" ? "Auto Edit" : "Manual"}
-              </span>
-              <small>{decision.reason}</small>
-            </div>
-          ))}
-        </section>
-      ) : null}
 
       <section className="edit-history-panel">
         <div className="panel-heading">
