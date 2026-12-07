@@ -242,9 +242,17 @@ async function getSettings(): Promise<StudioSettings> {
     studioWorkspace: defaultStudioWorkspaceState.settings,
     recordingPreferences: defaultRecordingPreferences
   });
+  const normalized = withDeviceDefaults(settings);
+  const exportSettings = { ...defaultExportSettings, ...settings.exportSettings };
+  // Older versions persisted Balanced and Standard even when nobody chose a quality.
+  if (!settings.qualityDefaultsVersion) {
+    if (normalized.deviceDefaults.captureQuality === "balanced") normalized.deviceDefaults.captureQuality = defaultDeviceDefaults.captureQuality;
+    if (exportSettings.qualityPreset === "standard") exportSettings.qualityPreset = defaultExportSettings.qualityPreset;
+  }
   return {
-    ...withDeviceDefaults(settings),
-    exportSettings: { ...defaultExportSettings, ...settings.exportSettings },
+    ...normalized,
+    qualityDefaultsVersion: 1,
+    exportSettings,
     studioWorkspace: {
       ...defaultStudioWorkspaceState.settings,
       ...settings.studioWorkspace
@@ -261,6 +269,7 @@ async function saveSettings(settings: StudioSettings) {
   await fs.mkdir(appDataRoot, { recursive: true });
   const nextSettings = {
     ...withDeviceDefaults(settings),
+    qualityDefaultsVersion: 1 as const,
     exportSettings: { ...defaultExportSettings, ...settings.exportSettings },
     studioWorkspace: {
       ...defaultStudioWorkspaceState.settings,
