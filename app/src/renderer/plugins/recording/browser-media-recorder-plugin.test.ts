@@ -168,9 +168,9 @@ describe("BrowserMediaRecorderPlugin", () => {
     const applyConstraints = vi.fn(async () => undefined);
     const stream = { getVideoTracks: () => [{ applyConstraints }] } as unknown as MediaStream;
     await configureCaptureVideo(stream, "balanced");
-    expect(applyConstraints).toHaveBeenLastCalledWith({ width: { max: 1280 }, height: { max: 720 }, frameRate: { max: 30 } });
+    expect(applyConstraints).toHaveBeenLastCalledWith({ width: { ideal: 1280, max: 1280 }, height: { ideal: 720, max: 720 }, frameRate: { ideal: 30, max: 30 } });
     await configureCaptureVideo(stream, "high");
-    expect(applyConstraints).toHaveBeenLastCalledWith({ width: { max: 1920 }, height: { max: 1080 }, frameRate: { max: 30 } });
+    expect(applyConstraints).toHaveBeenLastCalledWith({ width: { ideal: 1920, max: 1920 }, height: { ideal: 1080, max: 1080 }, frameRate: { ideal: 30, max: 30 } });
     applyConstraints.mockRejectedValueOnce(new Error("unsupported camera mode"));
     await expect(configureCaptureVideo(stream, "balanced")).rejects.toThrow("unsupported camera mode");
   });

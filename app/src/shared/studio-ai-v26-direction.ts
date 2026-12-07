@@ -1,5 +1,6 @@
 /** Sprint 26 read-only diagnostics; policy descriptions do not certify media quality. */
 import {record,rows,string,ticks} from "./studio-ai-production";
+export const reviewedReactionRule = "Start on the speaker delivering the opening line and follow the confirmed microphone and camera pairs. Keep the speaker on screen unless a standout line or surprise draws a clear, visible response from the listener in synchronized footage. When both are verified, a brief cutaway of about half a second can show the expression before returning to the speaker. Otherwise hold the speaker.";
 export type DirectionIntent={wide_preference?:"balanced"|"more"|"speaker-focus";switching?:"relaxed"|"natural"|"responsive";reactions?:"reviewed-only"|"off"};
 export const directionOptions={wide_preference:["balanced","more","speaker-focus"],switching:["relaxed","natural","responsive"],reactions:["reviewed-only","off"]} as const;
 export function directionSuffix(value:DirectionIntent){
@@ -8,7 +9,7 @@ export function directionSuffix(value:DirectionIntent){
  const parts:string[]=[];
  if(value.wide_preference)parts.push({balanced:"balance wide and speaker views",more:"show both speakers more often when the source supports it","speaker-focus":"favor the mapped active speaker"}[value.wide_preference]);
  if(value.switching)parts.push({relaxed:"make camera switching relaxed and less distracting",natural:"use natural camera switching",responsive:"use responsive source-supported switching"}[value.switching]);
- if(value.reactions)parts.push(value.reactions==="off"?"do not use reaction shots":"use only actual reviewed reaction cues, never inferred reactions");
+ if(value.reactions)parts.push(value.reactions==="off"?"do not use reaction shots":reviewedReactionRule);
  return parts.length?" For this edit only, "+parts.join("; ")+". Preserve other settings and do not save a standing preference.":"";
 }
 export function cameraCapabilities(value:unknown){const v=record(value),d=record(v.camera_direction),r=record(v.representative_production);const supported=d.policy_revision==="conversation-v2"&&Array.isArray(d.wide_styles)&&directionOptions.wide_preference.every(x=>(d.wide_styles as unknown[]).includes(x));return {supported,maxSourceSeconds:supported&&ticks(r.normalized_finalization_max_source_seconds)&&r.normalized_finalization_max_source_seconds>0?Math.min(120,r.normalized_finalization_max_source_seconds):90};}

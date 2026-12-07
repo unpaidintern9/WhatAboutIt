@@ -14,6 +14,7 @@ export interface ReviewMediaAsset {
   waveformUrl?: string;
   filmstripUrl?: string;
   reviewProxyPath?: string;
+  isDownloadedReviewCopy?: boolean;
   status: ReviewMediaStatus;
   durationMs?: number;
   captureOffsetMs?: number;
@@ -29,6 +30,7 @@ export interface ReviewMediaAsset {
 }
 
 export interface ReviewMediaInventory {
+  missingRecordedTracks?: { id: string; label: string; sourceBytes: number }[];
   episodeId: string;
   episodeFolder: string;
   loadedAt: string;

@@ -1,4 +1,5 @@
-import { preferredAudioFile } from "./audio-source";
+import { parseRmsLevels } from "./audio-activity-analysis";
+import { preferredAudioFile, localEditingSource } from "./audio-source";
 import { microphoneSlots } from "../shared/audio-tracks";
 import { spawn, execFile } from "node:child_process";
 import crypto from "node:crypto";
@@ -7,8 +8,10 @@ import fs from "node:fs/promises";
 import https from "node:https";
 import path from "node:path";
 import { promisify } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
 import type { IncomingMessage } from "node:http";
 import type { LocalTranscriptionProgress, LocalTranscriptionResult, LocalTranscriptionStatus } from "../shared/local-transcription";
+import { escapeReelFilterPath } from "../shared/studio-ai-reel";
 import { parseWhisperJson } from "../shared/local-transcription";
 import { getAppDataRoot, getEpisodesRoot } from "./config-service";
 import { getMediaDurationMs, runFfmpegWithProgress, runFfmpeg, type MediaTools } from "./ffmpeg-tools";
@@ -164,7 +167,11 @@ export async function downloadVerifiedFile(
   const hash = crypto.createHash("sha256");
   let file: Awaited<ReturnType<typeof fs.open>> | undefined;
   try {
-    const response = await openDownload(url, options.signal);
+    const response = await openDownload(url, options.signal).catch(async error => {
+      if (!["ENOTFOUND", "EAI_AGAIN", "ECONNRESET", "ETIMEDOUT"].includes(error?.code)) throw error;
+      await delay(1000, undefined, { signal: options.signal });
+      return openDownload(url, options.signal);
+    });
     const totalBytes = Number(response.headers["content-length"] ?? 0);
     let receivedBytes = 0;
     file = await fs.open(temporaryPath, "wx");
@@ -192,7 +199,6 @@ export async function downloadVerifiedFile(
 
 async function ensureRuntime(paths: TranscriptionPaths, progress: (value: number) => void, signal: AbortSignal) {
   if (await runtimeIsVerified(paths)) return;
-  await fs.rm(paths.runtimeFolder, { recursive: true, force: true });
   const archivePath = path.join(paths.root, "downloads", `${LOCAL_WHISPER_RUNTIME.version}-${crypto.randomUUID()}-${LOCAL_WHISPER_RUNTIME.archiveName}`);
   const extractionFolder = path.join(paths.root, `runtime-install-${crypto.randomUUID()}`);
   try {
@@ -201,20 +207,13 @@ async function ensureRuntime(paths: TranscriptionPaths, progress: (value: number
     await fs.mkdir(extractionFolder, { recursive: true });
     await execFileAsync(
       "powershell.exe",
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        "& { param($archivePath, $destinationPath) Expand-Archive -LiteralPath $archivePath -DestinationPath $destinationPath -Force }",
-        archivePath,
-        extractionFolder
-      ],
-      { windowsHide: true, timeout: 120_000 }
+      ["-NoProfile", "-NonInteractive", "-Command",
+        "$ErrorActionPreference='Stop'; Expand-Archive -LiteralPath $env:WAI_WHISPER_ARCHIVE -DestinationPath $env:WAI_WHISPER_EXTRACT"],
+      { windowsHide: true, timeout: 120_000, env: { ...process.env, WAI_WHISPER_ARCHIVE: archivePath, WAI_WHISPER_EXTRACT: extractionFolder } }
     );
     const extractedRuntime = path.join(extractionFolder, "Release");
-    const extractedFilesPresent = await Promise.all(Object.keys(LOCAL_WHISPER_RUNTIME_FILES).map((fileName) => pathExists(path.join(extractedRuntime, fileName))));
-    if (!extractedFilesPresent.every(Boolean)) {
-      throw new Error("The verified Whisper engine archive did not contain the expected files.");
+    if (!await runtimeIsVerified({ ...paths, runtimeFolder: extractedRuntime })) {
+      throw new Error("The extracted Whisper engine failed verification. Retry local transcription.");
     }
     await fs.rm(paths.runtimeFolder, { recursive: true, force: true });
     await fs.rename(extractedRuntime, paths.runtimeFolder);
@@ -241,10 +240,10 @@ function episodeFolder(episodeId: string) {
 }
 
 async function existingSources(folder: string) {
-  const microphoneCandidates = microphoneSlots.map(({ assetId }) => preferredAudioFile(folder, assetId));
+  const microphoneCandidates = microphoneSlots.map(({ assetId }) => localEditingSource(folder, assetId, preferredAudioFile(folder, assetId)));
   const microphones = (await Promise.all(microphoneCandidates.map(async (candidate) => await pathExists(candidate) ? candidate : undefined))).filter((candidate): candidate is string => Boolean(candidate));
   if (microphones.length > 0) return microphones;
-  const program = path.join(folder, "Program", "program.webm");
+  const program = localEditingSource(folder, "program", path.join(folder, "Program", "program.webm"));
   return await pathExists(program) ? [program] : [];
 }
 
@@ -256,7 +255,7 @@ export function createTranscriptionAudioArguments(sources: string[], outputPath:
     "-y",
     ...inputs,
     "-filter_complex",
-    `${labels}amix=inputs=${sources.length}:duration=longest:normalize=0,alimiter=limit=0.95[mix]`,
+    `${labels}amix=inputs=${sources.length}:duration=longest:dropout_transition=0,volume=${sources.length},alimiter=limit=0.95[mix]`,
     "-map",
     "[mix]",
     "-ac",
@@ -271,7 +270,7 @@ export function createTranscriptionAudioArguments(sources: string[], outputPath:
 
 async function runWhisper(executable: string, model: string, input: string, outputPrefix: string, signal: AbortSignal, onProgress: (progress: number) => void) {
   return new Promise<void>((resolve, reject) => {
-    const child = spawn(executable, ["-m", model, "-f", input, "-l", "en", "-oj", "-of", outputPrefix, "-pp", "-sow", "-ml", "84"], {
+    const child = spawn(executable, ["-m", model, "-f", input, "-l", "en", "-ojf", "-of", outputPrefix, "-pp", "-sow", "-ml", "84"], {
       cwd: path.dirname(executable),
       windowsHide: true
     });
@@ -362,7 +361,7 @@ export async function transcribeEpisodeLocally(
     const durations = await Promise.all(sources.map((source) => getMediaDurationMs(source).catch(() => 0)));
     const durationMs = Math.max(...durations, 1);
     emit("preparing-audio", 0, sources.length > 1 ? `Mixing ${sources.length} microphone tracks for transcription…` : "Preparing episode audio for transcription…");
-    await runFfmpegWithProgress(createTranscriptionAudioArguments(sources, wavPath), {
+    await runFfmpegWithProgress(["-hide_banner", "-loglevel", "error", ...createTranscriptionAudioArguments(sources, wavPath)], {
       durationMs,
       signal: controller.signal,
       onProgress: (progress) => emit("preparing-audio", progress, "Preparing episode audio for transcription…")
@@ -371,7 +370,20 @@ export async function transcribeEpisodeLocally(
     emit("transcribing", 0, "Transcribing locally. The episode stays on this computer…");
     await runWhisper(paths.executable, paths.model, wavPath, outputPrefix, controller.signal, (progress) => emit("transcribing", progress, "Transcribing locally. The episode stays on this computer…"));
     const parsed = JSON.parse(await fs.readFile(`${outputPrefix}.json`, "utf8")) as unknown;
-    const cues = parseWhisperJson(parsed, `caption-whisper-${Date.now()}`);
+    const microphones = [];
+    if(sources.length>=2){
+      for(const slot of microphoneSlots){
+        const file=localEditingSource(folder,slot.assetId,preferredAudioFile(folder,slot.assetId));
+        if(!sources.includes(file))continue;
+        const levelsFile=path.join(workFolder,slot.key+"-levels.txt");
+        const filter="aresample=16000,asetnsamples=n=1600,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file="+escapeReelFilterPath(levelsFile);
+        await runFfmpeg(["-v","error","-i",file,"-vn","-af",filter,"-f","null","-"],undefined,controller.signal);
+        const report=await fs.readFile(levelsFile,"utf8");
+        const db=parseRmsLevels(report);
+        microphones.push({name:slot.label.replace(/ Mic$/,""),db});
+      }
+    }
+    const cues = parseWhisperJson(parsed, `caption-whisper-${Date.now()}`, microphones);
     if (cues.length === 0) throw new Error("Whisper finished but did not detect any spoken words.");
     emit("complete", 100, `${cues.length} caption cues are ready to review.`);
     await logger.info("LocalTranscription", "Created local episode transcript.", { episodeId, cueCount: cues.length, sourceCount: sources.length, model: LOCAL_WHISPER_MODEL.name });

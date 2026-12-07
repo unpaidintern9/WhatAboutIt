@@ -94,7 +94,7 @@
 .studio-ai-compact .studio-ai-composer textarea{min-height:35px;max-height:116px;height:auto;resize:none;overflow:auto;background:transparent;border:0;padding:7px 4px;box-shadow:none;font-size:14px;line-height:1.45}
 .studio-ai-composer-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:32px}
 .studio-ai-composer-footer .studio-ai-context{flex:1;min-width:0;color:var(--color-mutedText);overflow:hidden}
-.studio-ai-compact .studio-ai-send{margin-left:auto;min-width:33px;width:33px;height:33px;min-height:33px;border-radius:50%;padding:0;font-size:19px;display:grid;place-items:center}
+.studio-ai-compact .studio-ai-send{margin-left:auto;min-width:54px;height:33px;min-height:33px;border-radius:8px;padding:0 10px;font-size:13px;display:grid;place-items:center}
 .studio-ai-compact .studio-ai-local{max-height:48vh;overflow:auto}
 .studio-ai-track-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:6px;margin:8px 0}
 .studio-ai-track-list button{display:grid;text-align:left;gap:3px}
@@ -103,18 +103,20 @@
 .studio-ai-compact :focus-visible{outline:2px solid var(--color-accent);outline-offset:2px}
 @media(max-width:700px){.studio-ai-compact .studio-ai-thread{max-height:45vh}.studio-ai-source{text-align:left;flex-basis:100%}.studio-ai-drawer{max-height:33vh}}
 
-/* Review AI takes the existing inspector slot; it never covers the timeline or preview. */
-body .studio-shell--review .edit-studio.ai-review-open .edit-studio-workspace{
-  grid-template-columns:minmax(0,1fr) clamp(280px,29vw,340px);min-height:0;
+/* Give chat the full editor height, independent of preview and timeline sizing. */
+body .studio-shell--review .edit-studio.ai-review-open {
+  grid-template-columns: minmax(0, 1fr) clamp(300px, 29vw, 370px);
 }
+body .studio-shell--review .edit-studio.ai-review-open .edit-studio-bar { grid-column: 1 / -1; }
+body .studio-shell--review .edit-studio.ai-review-open .edit-studio-workspace { grid-template-columns: minmax(0, 1fr); }
 body .studio-shell--review .edit-studio.ai-review-open .edit-track-inspector[hidden]{display:none!important}
 body .studio-shell--review .edit-studio-actions>.review-ai-toggle{display:inline-flex;gap:6px;align-items:center;justify-content:center;min-width:48px;padding-inline:9px;border:1px solid var(--color-border);color:var(--color-accent);background:var(--color-surface);border-radius:7px}
 body .studio-shell--review .edit-studio-actions>.review-ai-toggle[aria-expanded="true"]{background:color-mix(in srgb,var(--color-primary) 17%,var(--color-surface));border-color:var(--color-primary);color:var(--color-text)}
-.review-ai-dock{grid-column:2;grid-row:1;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:8px;padding:10px 11px 12px;border-left:1px solid var(--color-border);background:var(--color-background);color:var(--color-text)}
+.review-ai-dock{grid-column:2;grid-row:2 / -1;min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:8px;padding:10px 11px 12px;border-left:1px solid var(--color-border);background:var(--color-background);color:var(--color-text)}
 .review-ai-dock-title{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-shrink:0;font:600 12px/1.4 var(--font-body)}
 .review-ai-dock-title>span{display:flex;align-items:center;gap:6px;color:var(--color-accent)}
 .review-ai-dock-title>button{display:grid;place-items:center;width:28px;height:28px;min-height:28px;padding:0;border:1px solid var(--color-border);border-radius:6px;background:var(--color-surface);color:var(--color-text);font-size:20px;line-height:1;cursor:pointer}
-.review-ai-dock .studio-ai-embedded{flex:1 1 0;min-height:0;gap:8px;width:100%;max-width:none;overflow:visible}
+.review-ai-dock .studio-ai-embedded{flex:1 0 auto;min-height:min-content;gap:8px;width:100%;max-width:none;overflow:visible}
 .review-ai-dock .studio-ai-top{padding-bottom:6px;gap:5px;flex-wrap:wrap}
 .review-ai-dock .studio-ai-top h2{font:600 13px/1.3 var(--font-body);margin:0}
 .review-ai-dock .studio-ai-top-actions,.review-ai-dock .studio-ai-inline,.review-ai-dock .studio-ai-shortcuts{gap:5px}
@@ -129,11 +131,14 @@ body .studio-shell--review .edit-studio-actions>.review-ai-toggle[aria-expanded=
 .review-ai-dock .studio-ai-embedded .studio-ai-composer textarea{min-height:29px;max-height:82px;font-size:12px;padding:4px 2px}
 .review-ai-dock .studio-ai-embedded .studio-ai-composer-footer{min-height:28px}
 .review-ai-dock .studio-ai-embedded .studio-ai-context{font-size:10px;overflow-wrap:anywhere}
-.review-ai-dock .studio-ai-embedded .studio-ai-send{width:28px;height:28px;min-width:28px;min-height:28px;padding:0;font-size:16px}
+.review-ai-dock .studio-ai-embedded .studio-ai-send{height:28px;min-width:48px;min-height:28px;padding:0 8px;font-size:12px}
 .review-ai-dock .studio-ai-embedded :is(.studio-ai-drawer,.studio-ai-local){max-height:180px;flex:0 1 auto;padding:8px}
 .review-ai-dock .studio-ai-embedded .studio-ai-coverage{grid-template-columns:1fr}
 .review-ai-dock .studio-ai-status{font-size:10px}
-@media(max-width:800px){body .studio-shell--review .edit-studio.ai-review-open .edit-studio-workspace{grid-template-columns:minmax(0,1fr);overflow:visible}.review-ai-dock{grid-column:1;grid-row:2;border-left:0;border-top:1px solid var(--color-border);min-height:300px;max-height:410px}}
+@media (max-width: 900px) {
+  body .studio-shell--review .edit-studio.ai-review-open { grid-template-columns: minmax(0, 1fr); }
+  .review-ai-dock { grid-column: 1; grid-row: 2 / -1; z-index: 4; align-self: start; height: calc(100dvh - 84px); border-left: 0; }
+}
 
 /* Sprint 24 parity: inline evidence, narrow local edit mode, media ticket player. */
 .studio-ai-local-chat{min-height:0;display:flex;flex-direction:column;gap:8px;flex:1}
@@ -159,3 +164,18 @@ body .studio-shell--review .edit-studio-actions>.review-ai-toggle[aria-expanded=
 .studio-ai-local-chat[aria-label="Verified local editing"] .studio-ai-highlight small{display:block;overflow-wrap:anywhere}
 
 .studio-ai-reels{overflow:auto}.studio-ai-reel-range{display:grid;grid-template-columns:1fr 1fr;gap:8px}.studio-ai-reel-range label{display:grid;min-width:0;font-size:12px;gap:4px}.studio-ai-reel-range input{min-width:0;width:100%}.studio-ai-reel-shot-strip{display:flex;min-height:24px;gap:2px}.studio-ai-reel-shot-strip span{flex-basis:0;min-width:0;overflow:hidden;text-align:center;font-size:10px;align-content:center;background:#49223B;color:#FFF5F7;border-radius:3px}.studio-ai-reels code{overflow-wrap:anywhere;font-size:10px}.studio-ai-reels video{max-height:400px;object-fit:contain}
+
+.clip-rank-conversation { display:grid; gap:.6rem; }.clip-rank-conversation textarea { width:100%; resize:vertical; }.clip-rank-conversation fieldset { padding:0; border:0; }.clip-rank-conversation legend { margin-bottom:.35rem; }.clip-rank-conversation .edit-replies [aria-pressed="true"] { border-color:var(--color-accent); }.studio-clip-manual[open] { display:grid; gap:.5rem; }
+
+.episode-chat-nav { display:flex; justify-content:flex-end; align-items:center; gap:.45rem; }
+.episode-chat-nav button, .episode-chat-back { background:transparent; border:0; color:var(--color-mutedText); }
+.episode-chat-back { align-self:flex-start; }
+.episode-chat-question { margin:.6rem 0 .25rem; font:600 1.1rem/1.35 var(--font-heading); }
+.review-ai-dock .studio-ai-embedded { min-height:0; flex:1 1 auto; overflow:auto; }
+.review-ai-dock .studio-ai-local-chat:has(> .studio-ai-composer) { overflow:hidden; min-height:190px; }
+.review-ai-dock .studio-ai-local-chat > .studio-ai-thread { flex:1 1 auto; overflow:auto; min-height:90px; }
+.review-ai-dock .studio-ai-local-chat > .studio-ai-composer { position:sticky; bottom:0; background:var(--color-surface); }
+.review-ai-dock .episode-chat-nav button { padding:3px 6px; }
+.studio-ai-reels .reel-preferences, .studio-ai-reels .reel-extra-tools { margin:.45rem 0; }
+.studio-ai-reels .reel-preferences summary, .studio-ai-reels .reel-extra-tools summary { cursor:pointer; }
+.studio-ai-reels .studio-ai-highlight { margin:.6rem 0; }

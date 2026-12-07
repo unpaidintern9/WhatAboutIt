@@ -284,6 +284,18 @@ export async function listCloudEpisodes(): Promise<CloudEpisodeSummary[]> {
   return Array.isArray(result.episodes) ? result.episodes : [];
 }
 
+export async function getCloudEpisodeMedia(episodeId: string): Promise<import("../shared/collaboration").CloudEpisodeMedia> {
+  const manifest = await requestRemote<CloudEpisodeManifest>(episodeId, "/manifest");
+  if (manifest.episode.id !== episodeId || !Array.isArray(manifest.assets)) throw new Error("Invalid episode manifest.");
+  return classifyCloudMedia(manifest);
+}
+
+function classifyCloudMedia(manifest: CloudEpisodeManifest): import("../shared/collaboration").CloudEpisodeMedia {
+  if (manifest.assets.some(asset => ["program-video","original-video","original-audio"].includes(asset.kind) && asset.bytes !== 0)) return "originals";
+  if (manifest.assets.some(asset => asset.kind === "proxy-video" && asset.bytes !== 0)) return "review-copy";
+  return "project-only";
+}
+
 function contentType(relativePath: string) {
   const extension = path.extname(relativePath).toLowerCase();
   if (extension === ".json") return "application/json";
@@ -799,6 +811,8 @@ export async function downloadCloudEpisode(episodeId: string, options: Collabora
     sync: {
       episodeId,
       downloadedAssets,
+      downloadMedia: classifyCloudMedia(manifest),
+      streamingReview,
       skippedAssets,
       totalBytes: downloadedBytes,
       message: downloadedAssets > 0 ? `Downloaded ${downloadedAssets} changed cloud files. ${skippedAssets} local files were already current or protected.` : "This episode is already current on this computer."

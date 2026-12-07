@@ -125,6 +125,9 @@ describe("RecordingService", () => {
     const reopenedPlugin = createPlugin();
     const reopened = new RecordingService(reopenedPlugin);
     expect(reopened.restorePaused(saved.session!).elapsedMs).toBe(9300);
+    vi.mocked(window.studio.createRecordingSession).mockRejectedValueOnce(new Error("Drive temporarily unavailable"));
+    const retryable = await reopened.resumeSaved(saved.session!, defaults);
+    expect(retryable).toMatchObject({ status: "paused", elapsedMs: 9300, session: { id: session.id, durablePaused: true } });
     const continued = await reopened.resumeSaved(saved.session!, defaults);
     expect(window.studio.createRecordingSession).toHaveBeenLastCalledWith(expect.objectContaining({ episodeId: session.episodeId, resume: true }));
     expect(continued).toMatchObject({ status: "recording", session: { id: session.id, folderPath: session.folderPath } });

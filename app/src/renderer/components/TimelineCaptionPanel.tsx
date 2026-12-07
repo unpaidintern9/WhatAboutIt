@@ -1,3 +1,4 @@
+import { TranscriptPassages } from "./TranscriptPassages";
 import { memo, useRef, useState, type ChangeEvent } from "react";
 import { Captions, FileUp, Mic2, Plus, Sparkles, Square, Trash2 } from "lucide-react";
 import { autoTimeTranscript, parseTimedCaptionDocument } from "../../shared/captions";
@@ -14,6 +15,8 @@ interface TimelineCaptionPanelProps {
   rangeEndMs: number;
   hasSelectedRange: boolean;
   onDraftChange: (draft: TimelineDraft) => void;
+  onPlayPassage?: (start:number,end:number)=>void;
+  onSocialExport?: (episodeId:string,start:number,end:number)=>void;
   transcriptionStatus?: LocalTranscriptionStatus;
   transcriptionProgress?: LocalTranscriptionProgress;
   onTranscribeLocally?: () => Promise<LocalTranscriptionResult>;
@@ -28,6 +31,7 @@ export const TimelineCaptionPanel = memo(function TimelineCaptionPanel({
   rangeEndMs,
   hasSelectedRange,
   onDraftChange,
+  onPlayPassage, onSocialExport,
   transcriptionStatus,
   transcriptionProgress,
   onTranscribeLocally,
@@ -36,6 +40,7 @@ export const TimelineCaptionPanel = memo(function TimelineCaptionPanel({
   const [transcript, setTranscript] = useState("");
   const [status, setStatus] = useState("Everything here runs locally; caption files and pasted transcripts are never uploaded.");
   const [transcribing, setTranscribing] = useState(false);
+  const [editTiming,setEditTiming]=useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fillerWordCount = draft.captions.reduce((count, cue) => count + (cue.text.match(/\b(?:um+|uh+|like|you know)\b/gi)?.length ?? 0), 0);
   const timingStart = hasSelectedRange ? rangeStartMs : 0;
@@ -65,7 +70,8 @@ export const TimelineCaptionPanel = memo(function TimelineCaptionPanel({
       setStatus(result.message);
     } catch (error) {
       const normalized = error instanceof Error ? error : new Error(String(error));
-      setStatus(normalized.name === "AbortError" || /cancel/i.test(normalized.message) ? "Local transcription canceled. Existing captions were left unchanged." : `Local transcription failed: ${normalized.message}`);
+      const detail = normalized.message.replace(/^Error invoking remote method 'local-transcription:start': (?:Error: )?/, "");
+      setStatus(normalized.name === "AbortError" || /cancel/i.test(normalized.message) ? "Local transcription canceled. Existing captions were left unchanged." : `Local transcription failed: ${detail}`);
     } finally {
       setTranscribing(false);
     }
@@ -107,6 +113,8 @@ export const TimelineCaptionPanel = memo(function TimelineCaptionPanel({
         <span><Captions size={18} /> Transcript &amp; captions</span>
         <small>{draft.captions.length} cue{draft.captions.length === 1 ? "" : "s"}{fillerWordCount ? ` · ${fillerWordCount} filler word${fillerWordCount === 1 ? "" : "s"}` : ""}</small>
       </Heading>
+      {draft.captions.length>0 && <TranscriptPassages key={draft.episodeId} draft={draft} onChange={onDraftChange} onPlay={onPlayPassage} onClip={onSocialExport}/>}
+      <details open={draft.captions.length===0 || transcribing}><summary>Transcription and caption setup</summary>
       <div className="editor-caption-toolbar">
         <p>Transcribe the episode locally, import SRT/VTT, or paste a transcript across {hasSelectedRange ? "the selected range" : "the full episode"}. Captions remain editable and export as SRT.</p>
         <button type="button" onClick={() => onDraftChange(addTimelineCaption(draft, playheadMs, Math.min(draft.durationMs || playheadMs + 3000, playheadMs + 3000)))}>
@@ -139,17 +147,20 @@ export const TimelineCaptionPanel = memo(function TimelineCaptionPanel({
         </div>
         <small role="status" aria-live="polite">{status}</small>
       </div>
+      </details>
       {draft.captions.length === 0 ? <p className="empty-copy">No captions yet. Import a caption file, auto-time a transcript, or add a line at the playhead.</p> : (
-        <div className="editor-caption-list">
+        <details onToggle={event=>setEditTiming(event.currentTarget.open)}><summary>Edit caption text and timing</summary>
+        {editTiming&&<div className="editor-caption-list">
           {[...draft.captions].sort((left, right) => left.startMs - right.startMs).map((cue) => (
             <div className="editor-caption-cue" key={cue.id}>
               <label><span>Start</span><input type="number" min="0" step="0.1" value={(cue.startMs / 1000).toFixed(1)} onChange={(event) => onDraftChange(updateTimelineCaption(draft, cue.id, { startMs: Number(event.target.value) * 1000 }))} /></label>
               <label><span>End</span><input type="number" min="0" step="0.1" value={(cue.endMs / 1000).toFixed(1)} onChange={(event) => onDraftChange(updateTimelineCaption(draft, cue.id, { endMs: Number(event.target.value) * 1000 }))} /></label>
+              <label><span>Speaker</span><input aria-label={`Speaker at ${formatRecordingTime(cue.startMs)}`} value={cue.speaker??""} maxLength={40} onChange={e=>onDraftChange(updateTimelineCaption(draft,cue.id,{speaker:e.target.value}))} /></label>
               <textarea aria-label={`Caption at ${formatRecordingTime(cue.startMs)}`} placeholder="Type or paste the spoken line…" value={cue.text} onChange={(event) => onDraftChange(updateTimelineCaption(draft, cue.id, { text: event.target.value }))} />
               <button type="button" className="danger" title="Delete caption" onClick={() => onDraftChange(removeTimelineCaption(draft, cue.id))}><Trash2 size={16} /></button>
             </div>
           ))}
-        </div>
+        </div>}</details>
       )}
     </Container>
   );

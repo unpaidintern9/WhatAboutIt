@@ -11,6 +11,8 @@ export interface EpisodeMetadata {
   description?: string;
   status: EpisodeStatus;
   resumeAvailable?: boolean;
+  hasLocalProgramFile?: boolean;
+  hasLocalReviewCopy?: boolean;
   durationMs?: number;
   createdAt: string;
   updatedAt: string;
@@ -19,6 +21,7 @@ export interface EpisodeMetadata {
 }
 
 export interface StudioSettings {
+  qualityDefaultsVersion?: 1;
   activeThemeId: string;
   defaultEpisodeFolderName: string;
   practiceModeEnabled: boolean;

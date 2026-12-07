@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import type { RecordingFinalizeResult, RecordingSession, RecordingTrackSlot, SyncMetadata } from "../shared/recording";
 import type { DeviceDefaults } from "../shared/types";
 import { createDeviceMap, createSyncMetadata, requiredRecordingSessionFolders } from "../shared/recording";
-import { getMediaDurationMs, runFfmpeg, runFfprobe, validatePlayableMedia } from "./ffmpeg-tools";
+import { getMediaDurationMs, mediaToolPath, runFfmpeg, runFfprobe, validatePlayableMedia } from "./ffmpeg-tools";
 
 interface RecordingPart {
   folder: string;
@@ -40,6 +40,9 @@ function partPath(folder: string, part: RecordingPart) {
 export async function allocateRecordingPart(folder: string, session: RecordingSession, defaults: DeviceDefaults, resume = false) {
   let journal: RecordingParts = { version: 1, sessionId: session.id, parts: [] };
   if (resume) {
+    // An interruption between committing the new journal and promoting the
+    // session can leave an empty attempt after a valid paused part.
+    await retainEmptyRecordingAttempt(folder);
     journal = await readRecordingJson<RecordingParts>(journalPath(folder));
     if (journal.sessionId !== session.id || journal.parts.length === 0 || journal.parts.some((part) => !part.result?.integrity.programPlayable)) {
       throw new Error("Recover the unfinished recording before resuming it.");
@@ -142,7 +145,12 @@ async function assembleTarget(folder: string, parts: RecordingPart[], target: ty
     && syncs.every((sync) => target.slot === "program" || Math.abs(sync.sourceStartOffsetsMs?.[target.slot] ?? 0) <= 2);
   if (compatible) {
     const listFile = `${output}.ffconcat`;
-    const escapeFile = (file: string) => file.replaceAll("\\", "/").replaceAll("'", "'\\''");
+    const escapeFile = (file: string) => {
+      const toolPath = mediaToolPath(file);
+      // Inside a quoted ffconcat filename the Windows namespace prefix needs
+      // its original backslashes. Forward slashes invalidate that prefix.
+      return (toolPath === file ? file.replaceAll("\\", "/") : toolPath).replaceAll("'", "'\\''");
+    };
     await fs.writeFile(listFile, inputs.map((file, index) => `file '${escapeFile(file)}'\nduration ${((parts[index].durationMs ?? 0) / 1000).toFixed(6)}`).join("\n"));
     try {
       await runFfmpeg(["-y", "-f", "concat", "-safe", "0", "-i", listFile, "-map", "0", "-c", "copy", ...(video ? ["-r", String(recordingFrameRate(video))] : []), output]);

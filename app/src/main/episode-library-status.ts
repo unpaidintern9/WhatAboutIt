@@ -8,9 +8,11 @@ async function readObject(file: string): Promise<Record<string, unknown> | undef
 
 /** Derive library badges from durable journals; never rewrite episode/project metadata. */
 export async function withEpisodeLibraryStatus(episode: EpisodeMetadata): Promise<EpisodeMetadata> {
-  const [state, session] = await Promise.all([
+  const [state, session, program,reviewCopy] = await Promise.all([
     readObject(path.join(episode.folderPath, "Session", "recording-state.json")),
-    readObject(path.join(episode.folderPath, "Session", "recording-session.json"))
+    readObject(path.join(episode.folderPath, "Session", "recording-session.json")),
+    fs.stat(path.join(episode.folderPath, "Program", "program.webm")).catch(() => undefined),
+    fs.stat(path.join(episode.folderPath,"Session","Proxies","program-review.mp4")).catch(()=>undefined)
   ]);
   const paused = state?.status === "paused" && session?.durablePaused === true;
   let status = state?.status === "stopped" ? "recorded" as const : episode.status;
@@ -27,5 +29,5 @@ export async function withEpisodeLibraryStatus(episode: EpisodeMetadata): Promis
       break;
     }
   } catch { /* A new episode has no Exports folder yet. */ }
-  return { ...episode, status, resumeAvailable: paused || (state?.status === "stopped" && Boolean(session?.captureFolderPath)), durationMs, updatedAt: activityAt > episode.updatedAt ? activityAt : episode.updatedAt };
+  return { ...episode, status, hasLocalProgramFile: Boolean(program?.isFile() && program.size > 0), hasLocalReviewCopy: Boolean(reviewCopy?.isFile() && reviewCopy.size>0), resumeAvailable: paused || (state?.status === "stopped" && Boolean(session?.captureFolderPath)), durationMs, updatedAt: activityAt > episode.updatedAt ? activityAt : episode.updatedAt };
 }

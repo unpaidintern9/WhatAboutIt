@@ -238,6 +238,52 @@ describe("export store", () => {
     expect(await getMediaDurationMs(outputPath)).toBeGreaterThan(1200);
   }, 30000);
 
+  it("renders the two mapped speakers from a later passage, keeping manual camera cuts and captions intact", async () => {
+    const { createExport, listSavedSocialClips, renameSavedSocialClip } = await import("./export-store");
+    const { runFfmpeg, getMediaDurationMs } = await import("./ffmpeg-tools");
+    const episodeId = "episode-speaker-clip";
+    const root = path.join(mockPaths.episodesRoot, episodeId);
+    for (const folder of ["Program", "Cameras", "Audio"]) await fs.mkdir(path.join(root,folder), {recursive:true});
+    const camera = (number:number) => path.join(root,"Cameras","camera-"+number+".webm");
+    for (const [number,color] of [[2,"red"],[3,"blue"]] as const) {
+      await runFfmpeg(["-y","-f","lavfi","-i","color=c="+color+":size=160x90:rate=24","-t","7","-c:v","libvpx",camera(number)]);
+    }
+    await fs.copyFile(camera(2),path.join(root,"Program","program.webm"));
+    for (const [file,volume] of [["guest-mic","lt(t,4.5)"],["morgan-mic","gte(t,4.5)"]]) {
+      await runFfmpeg(["-y","-f","lavfi","-i","sine=frequency=440:sample_rate=16000","-af","volume='"+volume+"':eval=frame","-t","7",path.join(root,"Audio",file+".flac")]);
+    }
+    const base = createTimelineDraft({episodeId,durationMs:7000,deviceDefaults:{cameras:{camera2:"guest",camera3:"host"},microphones:{guestMic:"g",morganMic:"h"}}});
+    const draft = {...base,selection:{source:"timeline" as const,trackId:"program",timestampMs:2400,endTimestampMs:6600}};
+    const job = await createExport({episodeId,type:"social-clip-placeholder",qualityPreset:"standard",draft,
+      clipTitle:"My interview",portrait4k:true,captionSpeakers:{"mic-guestMic":"Susan","mic-morganMic":"Morgan"},speakerRoutes:[{microphoneId:"mic-guestMic",cameraId:"camera-camera2"},{microphoneId:"mic-morganMic",cameraId:"camera-camera3"}],
+      burnSocialCaptions:true,socialSubtitles:[{startMs:100,endMs:1200,text:"First speaker."},{startMs:2400,endMs:4000,text:"Next speaker."}]});
+    expect(job.status).toBe("complete");
+    expect(job.playbackUrl).toBeTruthy();
+    expect(job.outputFileName).toBe("My interview.mp4");
+    const clips = await listSavedSocialClips(episodeId);
+    expect(clips).toHaveLength(1);
+    expect(clips[0]).toMatchObject({title:"My interview",sourceRange:{startMs:2400,endMs:6600}});
+    await renameSavedSocialClip(episodeId,clips[0].folder,"The guest explains");
+    expect((await listSavedSocialClips(episodeId))[0].title).toBe("The guest explains");
+    await expect(renameSavedSocialClip(episodeId,"..","Invalid")).rejects.toThrow();
+    const file=path.join(job.outputFolder,job.outputFileName!);
+    expect(Math.abs((await getMediaDurationMs(file))-4200)).toBeLessThan(100);
+    for (const [timestamp,expected] of [[0.5,"red"],[3.5,"blue"]] as const) {
+      const raw=path.join(root,"sample.rgb");
+      await runFfmpeg(["-y","-ss",String(timestamp),"-i",file,"-an","-vframes","1","-vf","crop=16:16:0:0,scale=1:1","-pix_fmt","rgb24","-f","rawvideo",raw]);
+      const [r,,b]=await fs.readFile(raw);
+      expect(expected==="red"?r-b:b-r).toBeGreaterThan(150);
+    }
+    const srt=await fs.readFile(path.join(job.outputFolder,"captions.srt"),"utf8");
+    expect(srt).toContain("00:00:02,400 --> 00:00:04,000");
+    expect(srt).toContain("Susan — First speaker.");expect(srt).toContain("Morgan — Next speaker.");
+    const {runFfprobe}=await import("./ffmpeg-tools");
+    const dimensions=await runFfprobe(["-v","error","-select_streams","v:0","-show_entries","stream=width,height","-of","csv=p=0",file]);
+    expect(dimensions.stdout.trim()).toBe("2160,3840");
+    expect(draft.cameraDecisions).toEqual([]);
+    expect(draft.captions).toEqual([]);
+  }, 60000);
+
   it("renders Program-only timeline cuts instead of copying the unchanged recording", async () => {
     const { createExport } = await import("./export-store");
     const { getMediaDurationMs, runFfmpeg, validatePlayableMedia } = await import("./ffmpeg-tools");

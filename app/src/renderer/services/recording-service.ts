@@ -109,6 +109,8 @@ export class RecordingService {
     if (this.status === "recording" || (this.status === "paused" && !this.session?.durablePaused)) return this.getSnapshot();
     if (this.status === "paused" && this.session?.episodeId === options.episodeId) options = { ...options, resume: true };
 
+    const priorCheckpoint = options.resume && this.session?.episodeId === options.episodeId && this.session?.durablePaused
+      ? this.session : undefined;
     this.session = undefined;
     this.elapsedBeforePause = 0;
     this.trackStatuses = [];
@@ -156,6 +158,17 @@ export class RecordingService {
         : message.includes("Mic needs attention")
         ? friendlyRecordingError("mic")
         : friendlyRecordingError("device");
+      if (!this.session && priorCheckpoint) {
+        // The main process rejected the new claim. Keep the last known checkpoint
+        // available for retry, without writing stale state over another capture.
+        this.session = priorCheckpoint;
+        this.status = "paused";
+        this.elapsedBeforePause = priorCheckpoint.elapsedMs ?? 0;
+        this.deviceDefaults = deviceDefaults;
+        this.friendlyError = message;
+        logRecordingEvent("error", "Could not reopen the saved recording.", { error: message, sessionId: priorCheckpoint.id });
+        return this.getSnapshot();
+      }
       if (this.session) { try { await this.plugin.stop(); } catch { /* Preserve startup recovery. */ } }
       if (this.session?.captureFolderPath && window.studio.checkpointRecordingSession) {
         try {
@@ -191,7 +204,10 @@ export class RecordingService {
   async resume() {
     if (this.status === "stopped" && this.session?.captureFolderPath && this.deviceDefaults) return this.resumeSaved(this.session, this.deviceDefaults);
     if (this.status !== "paused") return this.getSnapshot();
-    if (this.session?.durablePaused && this.deviceDefaults) return this.resumeSaved(this.session, this.deviceDefaults);
+    if (this.session?.durablePaused) {
+      if (!this.deviceDefaults) throw new Error("Choose the recording inputs before resuming this saved episode.");
+      return this.resumeSaved(this.session, this.deviceDefaults);
+    }
     await this.plugin.resume();
     this.startedAt = performance.now();
     this.status = "recording";

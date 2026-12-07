@@ -10,6 +10,7 @@ import { renameWithRetry } from "./durable-file";
 import { withLocalProjectSave, markProjectSavePending, readPendingProjectSave, clearPendingProjectSave } from "./local-project-save";
 import { waitForMediaBudget } from "./media-work-scheduler";
 
+const localDraftsOnly = process.argv.includes("--local-drafts");
 const cloudSaves = new Map<string, Promise<void>>();
 export function hasPendingTimelineSync() { return cloudSaves.size > 0; }
 /** Cloud work can fail or wait for recording without delaying the durable local Save. */
@@ -72,23 +73,25 @@ async function syncDirectory(directory: string) {
 }
 
 export async function loadTimelineDraft(episodeId: string): Promise<TimelineDraft | null> {
-  void sendCollaborationPresence(episodeId, "viewing").catch(() => undefined);
-  try {
-    const pending = await withLocalProjectSave(episodeId, () => readPendingProjectSave(episodeId));
-    // Never replace unsynced local work with a cloud copy, including after restart.
-    const pulled = pending ? { changed: 0 } : await pullLatestProjectChanges(episodeId);
-    if (pending) void syncSavedTimelineInBackground(episodeId);
-    if (pulled.changed > 0) {
-      await logger.info("TimelineReview", "Applied newer collaborative project files before opening Review.", {
+  if (!localDraftsOnly) {
+    void sendCollaborationPresence(episodeId, "viewing").catch(() => undefined);
+    try {
+      const pending = await withLocalProjectSave(episodeId, () => readPendingProjectSave(episodeId));
+      // Never replace unsynced local work with a cloud copy, including after restart.
+      const pulled = pending ? { changed: 0 } : await pullLatestProjectChanges(episodeId);
+      if (pending) void syncSavedTimelineInBackground(episodeId);
+      if (pulled.changed > 0) {
+        await logger.info("TimelineReview", "Applied newer collaborative project files before opening Review.", {
+          episodeId,
+          changedFiles: pulled.changed
+        });
+      }
+    } catch (error) {
+      await logger.warning("TimelineReview", "Could not refresh collaborative project files before opening Review.", {
         episodeId,
-        changedFiles: pulled.changed
+        error: String(error)
       });
     }
-  } catch (error) {
-    await logger.warning("TimelineReview", "Could not refresh collaborative project files before opening Review.", {
-      episodeId,
-      error: String(error)
-    });
   }
 
   const filePath = timelinePath(episodeId);
@@ -122,7 +125,7 @@ export async function saveTimelineDraft(episodeId: string, draft: TimelineDraft)
     const directory = path.dirname(filePath);
     const temporaryPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
     await fs.mkdir(directory, { recursive: true });
-    await markProjectSavePending(episodeId);
+    if (!localDraftsOnly) await markProjectSavePending(episodeId);
     const nextDraft = markTimelineSaved({
       ...draft,
       episodeId,
@@ -150,6 +153,6 @@ export async function saveTimelineDraft(episodeId: string, draft: TimelineDraft)
 
     return nextDraft;
   });
-  void syncSavedTimelineInBackground(episodeId);
+  if (!localDraftsOnly) void syncSavedTimelineInBackground(episodeId);
   return saved;
 }

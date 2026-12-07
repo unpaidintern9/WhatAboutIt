@@ -67,7 +67,7 @@ export function createSilenceAnalysisArguments(sources: string[]) {
   if (sources.length === 1) return ["-hide_banner", ...inputArguments, "-af", silenceFilter, "-f", "null", "-"];
 
   const inputLabels = sources.map((_, index) => `[${index}:a]`).join("");
-  return ["-hide_banner", ...inputArguments, "-filter_complex", `${inputLabels}amix=inputs=${sources.length}:duration=longest:dropout_transition=0:normalize=0,${silenceFilter}`, "-f", "null", "-"];
+  return ["-hide_banner", ...inputArguments, "-filter_complex", `${inputLabels}amix=inputs=${sources.length}:duration=longest:dropout_transition=0,volume=${sources.length},${silenceFilter}`, "-f", "null", "-"];
 }
 
 export function parseSilenceSegments(output: string): AutoEditSilenceSegment[] {
@@ -89,6 +89,13 @@ export function parseSilenceSegments(output: string): AutoEditSilenceSegment[] {
   return segments;
 }
 
+export function parseRmsLevels(report: string): number[] {
+  return Array.from(report.matchAll(/lavfi\.astats\.Overall\.RMS_level=([^\s]+)/g), match => {
+    const db = Number(match[1]);
+    return Number.isFinite(db) ? db : -Infinity;
+  });
+}
+
 export function parseEbur128Levels(output: string) {
   const levels: Array<{ timestampMs: number; db: number }> = [];
   const pattern = /\bt:\s*([\d.]+).*?\bM:\s*(-?[\d.]+)/g;
@@ -105,7 +112,8 @@ export function deriveActivitySegments(
     source: Pick<ActivitySource, "cameraTrackId" | "microphoneTrackId">;
     levels: Array<{ timestampMs: number; db: number }>;
   }>,
-  bucketMs = 1000
+  bucketMs = 1000,
+  minimumLeadDb = 0
 ): AutoEditActivitySegment[] {
   const buckets = new Map<number, Array<{ source: ActivitySource; db: number }>>();
   for (const reading of readings) {
@@ -115,7 +123,8 @@ export function deriveActivitySegments(
       grouped.set(bucket, [...(grouped.get(bucket) ?? []), level.db]);
     }
     for (const [bucket, values] of grouped) {
-      const db = values.reduce((sum, value) => sum + value, 0) / values.length;
+      const meanPower = values.reduce((sum, value) => sum + 10 ** (value / 10), 0) / values.length;
+      const db = 10 * Math.log10(meanPower);
       buckets.set(bucket, [...(buckets.get(bucket) ?? []), { source: { ...reading.source, filePath: "" }, db }]);
     }
   }
@@ -123,8 +132,8 @@ export function deriveActivitySegments(
   const winners = [...buckets.entries()]
     .sort(([a], [b]) => a - b)
     .flatMap(([startMs, candidates]) => {
-      const winner = [...candidates].sort((a, b) => b.db - a.db)[0];
-      return winner && winner.db > -55 ? [{ startMs, ...winner }] : [];
+      const [winner, runnerUp] = [...candidates].sort((a, b) => b.db - a.db);
+      return winner && winner.db > -55 && (!runnerUp || winner.db - runnerUp.db >= minimumLeadDb) ? [{ startMs, ...winner }] : [];
     });
   if (winners.length === 0) return [];
 
@@ -134,7 +143,7 @@ export function deriveActivitySegments(
   for (let index = 1; index < winners.length; index += 1) {
     const current = winners[index];
     const next = winners[index + 1];
-    const sustainedSwitch = current.source.cameraTrackId !== active.source.cameraTrackId && next?.source.cameraTrackId === current.source.cameraTrackId;
+    const sustainedSwitch = current.source.cameraTrackId !== active.source.cameraTrackId && next?.source.cameraTrackId === current.source.cameraTrackId && next.startMs === current.startMs + bucketMs;
     if (!sustainedSwitch) continue;
     segments.push({
       startMs: activeStart,
