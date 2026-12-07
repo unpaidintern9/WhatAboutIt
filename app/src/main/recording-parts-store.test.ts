@@ -31,6 +31,20 @@ describe("durable episode recording parts", () => {
     if (camera) await appendRecordingChunk(folder, { target: camera === "camera2" ? "camera2" : "camera1", kind: "camera", sourceStartedAt, sequence: 1, mimeType: "video/webm", bytes });
     await appendRecordingChunk(folder, { target: "morganMic", kind: "audio", sourceStartedAt: new Date(Date.parse(sourceStartedAt) - 125).toISOString(), sequence: 1, mimeType: "audio/webm", bytes });
   }
+  it.runIf(process.platform === "win32")("saves and resumes a recording whose media paths exceed MAX_PATH", async () => {
+    const store = await import("./recording-session-store");
+    const first = await store.createRecordingSession({ episodeId: "long-episode-".repeat(16), deviceDefaults: defaults });
+    await capture(first);
+    const paused = await store.checkpointRecordingSession(first.folderPath, true);
+    expect(paused.session.durablePaused).toBe(true);
+    const next = await store.createRecordingSession({ episodeId: first.episodeId, deviceDefaults: defaults, resume: true });
+    await capture(next);
+    const stopped = await store.checkpointRecordingSession(first.folderPath, false);
+    expect(stopped.result?.integrity.programPlayable).toBe(true);
+    expect(stopped.result?.integrity.warnings).toEqual([]);
+    expect(stopped.session.elapsedMs).toBeGreaterThan(paused.session.elapsedMs!);
+  }, 60000);
+
   it("pauses, reloads, resumes twice in one episode, and combines only recorded time", async () => {
     let store = await import("./recording-session-store");
     const first = await store.createRecordingSession({ episodeId: "episode-a", episodeTitle: "Interview", deviceDefaults: defaults });

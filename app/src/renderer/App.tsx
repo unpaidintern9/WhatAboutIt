@@ -1669,7 +1669,7 @@ export default function App() {
     const job = await exportService.start({
       episodeId,
       type: "full-episode-video",
-      qualityPreset: "standard",
+      qualityPreset: selectedQualityPreset,
       draft: timelineDraft,
       practice: false
     });

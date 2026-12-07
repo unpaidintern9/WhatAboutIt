@@ -190,6 +190,7 @@ export class BrowserMediaRecorderPlugin implements RecordingEnginePlugin {
       {
         target: "program" as const,
         kind: "program" as const,
+        videoSize: videoSize(this.stream),
         active: programSourceActive,
         firstChunkReceived: this.practiceActive || programFirstChunkReceived,
         bytesWritten: this.programBytesWritten,
@@ -206,6 +207,7 @@ export class BrowserMediaRecorderPlugin implements RecordingEnginePlugin {
         return {
           target: track.slot,
           kind: track.kind,
+          videoSize: track.kind === "camera" ? videoSize(track.stream) : undefined,
           active,
           firstChunkReceived,
           bytesWritten: track.bytesWritten,
@@ -335,9 +337,10 @@ export class BrowserMediaRecorderPlugin implements RecordingEnginePlugin {
     for (const entry of cameraEntries) {
       if (!entry.deviceId) continue;
       if (entry.slot === "camera1" && this.diskSession) { preparedSlots.add(entry.slot); continue; }
-      const stream = this.openReadyCameraTrackStream(entry.slot, entry.deviceId);
-      if (!stream) continue;
+      let stream: MediaStream | undefined;
       try {
+        stream = await this.openReadyCameraTrackStream(entry.slot, entry.deviceId);
+        if (!stream) continue;
         await configureCaptureVideo(stream, request.deviceDefaults.captureQuality);
         this.trackRecorders.push(createTrackRecorder(entry.slot, "camera", stream, pickMimeType(), (track, blob) => this.queueTrackChunk(track, blob), undefined, request.deviceDefaults.captureQuality));
         preparedSlots.add(entry.slot);
@@ -430,14 +433,14 @@ export class BrowserMediaRecorderPlugin implements RecordingEnginePlugin {
     generation: number
   ) {
     const tracks: MediaStreamTrack[] = [];
-    const activeVideoTrack = cloneLiveTrack(this.streams.getCameraStream?.(videoDeviceId)?.getVideoTracks()[0]);
+    const activeVideoTrack = await this.cloneCaptureCamera(videoDeviceId);
     const activeAudioStream = audioDeviceId ? this.openReadySharedMicrophoneRoute(audioDeviceId, channel) : undefined;
 
     if (activeVideoTrack) tracks.push(activeVideoTrack);
     const needsVideo = !activeVideoTrack;
     if (needsVideo) {
       const fallbackVideo = await openMediaStreamWithTimeout(
-        () => navigator.mediaDevices.getUserMedia({ video: deviceConstraint(videoDeviceId), audio: false }),
+        () => navigator.mediaDevices.getUserMedia({ video: { ...deviceConstraint(videoDeviceId), ...captureVideoConstraints(this.captureDefaults?.captureQuality) }, audio: false }),
         "camera"
       );
       tracks.push(...fallbackVideo.getVideoTracks());
@@ -541,8 +544,17 @@ export class BrowserMediaRecorderPlugin implements RecordingEnginePlugin {
     }
   }
 
-  private openReadyCameraTrackStream(slot: RecordingTrackSlot, deviceId: string) {
-    const activeTrack = cloneLiveTrack(this.streams.getCameraStream?.(deviceId)?.getVideoTracks()[0]);
+  private async cloneCaptureCamera(deviceId?: string) {
+    const preview = this.streams.getCameraStream?.(deviceId);
+    if (!preview || preview.getVideoTracks()[0]?.readyState !== "live") return undefined;
+    // Chromium shares the physical source between a preview and its clones.
+    // Set the acquisition mode on the source before giving the recorder its own track.
+    await configureCaptureVideo(preview, this.captureDefaults?.captureQuality);
+    return cloneLiveTrack(preview.getVideoTracks()[0]);
+  }
+
+  private async openReadyCameraTrackStream(slot: RecordingTrackSlot, deviceId: string) {
+    const activeTrack = await this.cloneCaptureCamera(deviceId);
     if (activeTrack) return this.withSyncAudio(activeTrack);
     const programTrack = slot === "camera1" ? cloneLiveTrack(this.stream?.getVideoTracks()[0]) : undefined;
     return programTrack ? this.withSyncAudio(programTrack) : undefined;
@@ -564,14 +576,14 @@ export class BrowserMediaRecorderPlugin implements RecordingEnginePlugin {
   }
 
   private async openCameraTrackStream(slot: RecordingTrackSlot, deviceId: string) {
-    const activeTrack = cloneLiveTrack(this.streams.getCameraStream?.(deviceId)?.getVideoTracks()[0]);
+    const activeTrack = await this.cloneCaptureCamera(deviceId);
     if (activeTrack) return this.withSyncAudio(activeTrack);
 
     const programTrack = slot === "camera1" ? cloneLiveTrack(this.stream?.getVideoTracks()[0]) : undefined;
     if (programTrack) return this.withSyncAudio(programTrack);
 
     const stream = await openMediaStreamWithTimeout(
-      () => navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: deviceId } }, audio: false }),
+      () => navigator.mediaDevices.getUserMedia({ video: { deviceId: { exact: deviceId }, ...captureVideoConstraints(this.captureDefaults?.captureQuality) }, audio: false }),
       `${slot} camera`
     );
     const videoTrack = stream.getVideoTracks()[0];
@@ -844,11 +856,21 @@ export class BrowserMediaRecorderPlugin implements RecordingEnginePlugin {
   }
 }
 
-export async function configureCaptureVideo(stream: MediaStream, quality: "balanced" | "high" = "balanced") {
-  const high = quality === "high";
+function videoSize(stream: MediaStream | null) {
+  const settings = stream?.getVideoTracks()[0]?.getSettings?.();
+  return settings?.width && settings.height ? `${settings.width} × ${settings.height}` : undefined;
+}
+
+function captureVideoConstraints(quality: "balanced" | "high" = "high"): MediaTrackConstraints {
+  const width = quality === "high" ? 1920 : 1280;
+  const height = quality === "high" ? 1080 : 720;
+  return { width: { ideal: width, max: width }, height: { ideal: height, max: height }, frameRate: { ideal: 30, max: 30 } };
+}
+
+export async function configureCaptureVideo(stream: MediaStream, quality: "balanced" | "high" = "high") {
   await Promise.all(stream.getVideoTracks().map(async (track) => {
     if (!track.applyConstraints) return;
-    await track.applyConstraints({ width: { max: high ? 1920 : 1280 }, height: { max: high ? 1080 : 720 }, frameRate: { max: 30 } });
+    await track.applyConstraints(captureVideoConstraints(quality));
   }));
 }
 
@@ -873,7 +895,7 @@ function cloneLiveTrack(track?: MediaStreamTrack) {
 }
 
 function deviceConstraint(deviceId?: string) {
-  return deviceId ? { deviceId: { exact: deviceId } } : true;
+  return deviceId ? { deviceId: { exact: deviceId } } : {};
 }
 
 function openRecordingAudioStream(deviceId?: string) {
@@ -924,7 +946,7 @@ function createTrackRecorder(
   mimeType: string,
   onChunk: (track: ActiveTrackRecorder, blob: Blob) => void,
   customRecorder?: CaptureRecorder,
-  quality: "balanced" | "high" = "balanced"
+  quality: "balanced" | "high" = "high"
 ): ActiveTrackRecorder {
   const chunks: Blob[] = [];
   const recorder: CaptureRecorder = customRecorder ?? new MediaRecorder(stream, { ...recorderOptions(kind === "audio" ? "audio" : "video", quality), mimeType });
@@ -1109,7 +1131,7 @@ function pickAudioMimeType() {
   return options.find((option) => MediaRecorder.isTypeSupported(option)) ?? "audio/webm";
 }
 
-function recorderOptions(kind: "video" | "audio", quality: "balanced" | "high" = "balanced"): MediaRecorderOptions {
+function recorderOptions(kind: "video" | "audio", quality: "balanced" | "high" = "high"): MediaRecorderOptions {
   return kind === "audio"
     ? { mimeType: pickAudioMimeType(), audioBitsPerSecond: 256_000 }
     : { mimeType: pickMimeType(), videoBitsPerSecond: quality === "high" ? 16_000_000 : 8_000_000, audioBitsPerSecond: 256_000 };

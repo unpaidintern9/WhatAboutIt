@@ -61,6 +61,7 @@ export interface RecordingSourceHealth {
   pendingBytes?: number;
   queueDepth?: number;
   peakPendingBytes?: number;
+  videoSize?: string;
   clockDriftPpm?: number;
   audioClockLagMs?: number;
   lastChunkAt?: string;
