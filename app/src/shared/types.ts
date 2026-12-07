@@ -21,6 +21,7 @@ export interface EpisodeMetadata {
 }
 
 export interface StudioSettings {
+  qualityDefaultsVersion?: 1;
   activeThemeId: string;
   defaultEpisodeFolderName: string;
   practiceModeEnabled: boolean;
