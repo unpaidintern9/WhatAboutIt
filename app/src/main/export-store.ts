@@ -1,4 +1,6 @@
 import { readReelExamples, reelExampleKey, writeReelExample } from "./reel-preference-store";
+import {readReelLighting,matchedLight} from "./reel-lighting";
+import {showReelCaptions} from "../shared/show-reel-style";
 import { applyRatedFinish, type ReelRating } from "../shared/reel-preference";
 import { detectPortraitPosition } from "./studio-ai-face-detector";
 import { captionWithSpeaker, speakerAt, type MicrophoneLevels } from "../shared/local-transcription";
@@ -336,6 +338,8 @@ async function renderDraftExport(input: {
     inputIndex += 1;
   }
 
+  const showStyle=request.type==="social-clip-placeholder" && (request.showReelStyle ?? request.aiRankedPassage)===true;
+  const lighting=showStyle ? await readReelLighting(episodeFolder(request.episodeId),cameraInputs) : undefined;
   const hasDraftDecisions = request.draft.cameraDecisions.length > 0
     || request.draft.editLog.length > 0
     || (request.draft.titles?.length ?? 0) > 0
@@ -371,7 +375,7 @@ async function renderDraftExport(input: {
   const keepRanges = createVideoRanges(
     request.draft.durationMs || input.durationMs,
     globalEdits,
-    [...request.draft.cameraDecisions.map((decision) => decision.startMs), ...cameraEditPoints, ...(request.draft.keyframes ?? []).map((point) => point.timestampMs)]
+    [...request.draft.cameraDecisions.map((decision) => decision.startMs), ...cameraEditPoints, ...Array.from(lighting?.values() ?? []).flatMap(samples => samples.flatMap(sample => [sample.startMs, sample.endMs])), ...(request.draft.keyframes ?? []).map((point) => point.timestampMs)]
   );
   const editedDurationMs = keepRanges.reduce((total, range) => total + range.endMs - range.startMs, 0);
   const cameraByTrack = new Map(cameraInputs.map((item) => [item.track.id, item]));
@@ -391,11 +395,12 @@ async function renderDraftExport(input: {
       const focusX = (((chosenTrack?.positionX ?? 0) + 100) / 200).toFixed(3);
       const focusY = (((chosenTrack?.positionY ?? 0) + 100) / 200).toFixed(3);
       // Crop before the 4K resize so only on-screen source pixels are sharpened and scaled.
+      const correction=showStyle?matchedLight(lighting?.get(chosenTrack?.sourceAssetId??""),midpoint):[];
       const detailTrack={...chosenTrack,sharpness:Math.min(100,(chosenTrack?.sharpness??0)+30)};
       const zoom=Math.max(1,(chosenTrack?.zoom??100)/100);
       const cropFilter = portrait4k
         ? [`crop=w='min(iw,ih*9/16/sar)':h='min(ih,iw*sar*16/9)':x=(iw-ow)*${focusX}:y=(ih-oh)*${focusY}`,
-           ...(zoom>1?[`crop=iw/${zoom}:ih/${zoom}`]:[]), ...pictureFilters(detailTrack),
+           ...(zoom>1?[`crop=iw/${zoom}:ih/${zoom}`]:[]), ...(showStyle?correction:pictureFilters(detailTrack)),
            "scale=2160:3840:flags=lanczos+accurate_rnd"].join(",")
         : request.type === "social-clip-placeholder"
         ? `scale=${size.width}:${size.height}:force_original_aspect_ratio=increase,crop=${size.width}:${size.height}:(iw-ow)*${focusX}:(ih-oh)*${focusY}`
@@ -403,7 +408,7 @@ async function renderDraftExport(input: {
           ? `scale=${size.width}:${size.height}:force_original_aspect_ratio=increase,crop=${size.width}:${size.height}`
         : `scale=${size.width}:${size.height}:force_original_aspect_ratio=decrease,pad=${size.width}:${size.height}:(ow-iw)/2:(oh-ih)/2`;
       const treatment = portrait4k ? "" : createVideoTreatment(request.type === "social-clip-placeholder" && chosenTrack ? { ...chosenTrack, positionX: 0, positionY: 0 } : chosenTrack, size);
-      return { range, chosen, chosenTrack, syncOffsetMs, cropFilter, pictureFilters:treatment };
+      return { range, chosen, chosenTrack, syncOffsetMs, cropFilter, pictureFilters:(!portrait4k&&correction.length?correction.join(",")+",":"")+treatment };
     });
     if (segments.length === 0) throw new Error("The draft removed every video section.");
 
@@ -512,7 +517,7 @@ async function renderDraftExport(input: {
   try {
     if(captionPath){
       const safeCues=captionCues.map(cue=>({...cue,text:cue.text.replace(/[{}\\]/g, character=>({"{" :"｛","}":"｝","\\":"＼"})[character]??character)}));
-      await fs.writeFile(captionPath,reelAss(safeCues,"compact"),"utf8");
+      await fs.writeFile(captionPath,showStyle?showReelCaptions(captionCues,request.captionPayoff):reelAss(safeCues,"compact"),"utf8");
     }
     const quality = qualityArgs(request.type, request.qualityPreset, false);
     const hardware = portrait4k && request.qualityPreset === "high" ? await portraitHardwareArgs() : undefined;
@@ -1319,7 +1324,11 @@ async function createExportUnlocked(request: ExportRequest, report?: ExportProgr
       report?.(failed);
       return failed;
     }
-    if (request.type === "social-clip-placeholder" && request.aiRankedPassage) {
+    if (request.type==="social-clip-placeholder" && (request.showReelStyle ?? request.aiRankedPassage)===true) {
+      const pictureKeys=new Set(["brightness","contrast","saturation","temperature","tint","denoise","sharpness"]);
+      request={...request,draft:{...request.draft,tracks:request.draft.tracks.map(t=>t.kind==="camera"?{...t,brightness:0,contrast:100,saturation:100,temperature:0,tint:0,denoise:0,sharpness:0}:t),
+        keyframes:request.draft.keyframes.filter(k=>!pictureKeys.has(k.property)||!request.draft.tracks.some(t=>t.id===k.trackId&&t.kind==="camera"))}};
+    } else if (request.type === "social-clip-placeholder" && request.aiRankedPassage) {
       request = {...request,draft:applyRatedFinish(request.draft,[...(await readReelExamples()).values()])};
     }
     if (request.type === "social-clip-placeholder" && (request.speakerRoutes?.length || request.captionSpeakers)) {

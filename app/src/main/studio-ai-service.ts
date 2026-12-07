@@ -2,6 +2,7 @@ import { StudioAiSignIn, StudioSessionExpired } from "./studio-ai-sign-in";
 import {StudioLocalBridge,StudioGatewayError} from "./studio-ai-local-bridge";
 import {parseSharedCapabilities,type SharedCapability} from "../shared/studio-ai-local-context";
 import { ipcMain, session, shell, type Session, type WebContents } from "electron";
+import {rememberShowReelStyle} from "./show-reel-memory";
 import { randomUUID } from "node:crypto";
 import { AI_GATEWAY, aiContext, validAiReference, validStudioEpisode, type StudioAiCommand, type StudioAiMessage, type StudioAiSnapshot } from "../shared/studio-ai";
 import { mediaWorkStatus,onCapturePriorityChange } from "./media-work-scheduler";
@@ -408,6 +409,12 @@ class DesktopAi {
           this.transcript={episodeId:a.id,revision:a.revision,parentId:command.parentId,rows:merged,nextCursor:ticks(page.next_cursor)&&page.next_cursor>cursor?page.next_cursor:undefined,rejectedPages:(prior?.rejectedPages??0)+rejected,reusedPages:(prior?.reusedPages??0)+reused};
           this.notice="Verified transcript page loaded; no new transcription requested.";break;
         }
+        case "remember-show-reel-style": {
+          const verified = await rememberShowReelStyle((path,body)=>this.request(path,body));
+          this.preferences=parsePreferences(verified);
+          this.notice="What About It reel style saved and active in private AI memory.";
+          break;
+        }
         case "preferences": {
           this.preferences=parsePreferences(await this.request("/v1/memories"));
           this.notice="Approved backend preferences loaded.";break;
@@ -679,7 +686,20 @@ class DesktopAi {
       this.editorial=parseEditorialEvidence(turn.editorial_review);
       this.memorySources=[...new Set(rows(turn.memory_sources).filter(x=>hexId(x.turn_id)).map(x=>x.conversation_id).filter(hexId))].slice(0,4);
       const producer=parseProducerExtras(turn);
-      this.messages.push({role:"assistant",text:str(turn.message)||"Response received.",producer,turnId:this.previous});
+      let message = str(turn.message) || "Response received.";
+      if (producer?.intent === "preference" && /\b(?:what|which|list|show me|remind me|recall)\b/i.test(pending.text)) {
+        const project = pending.source?.id;
+        const preferences = await this.request("/v1/memories"+(project?"?project="+encodeURIComponent(project):""))
+          .then(parsePreferences).catch(() => undefined);
+        if (preferences) {
+          this.preferences = preferences;
+          const items = preferences.map(item => item.summary.replace(/^(?:tone|note): /,"").replace(" · note: ",". "));
+          message += items.length ? "\n\nCurrent saved preferences\n\n" + items.join("\n\n") : "\n\nStudio found no active preferences for this context.";
+        } else {
+          message += "\n\nStudio couldn’t load the current preferences.";
+        }
+      }
+      this.messages.push({role:"assistant",text:message,producer,turnId:this.previous});
       if(producer?.artifacts.length)this.resultRefs=[...new Map([...this.resultRefs,...producer.artifacts.map(a=>({type:"job" as const,id:a.jobId,status:"succeeded"}))].map(r=>[r.type+":"+r.id,r])).values()];
       this.planSource=pending.source;this.planUpload=pending.upload;this.planResult=pending.result;
       this.restoredEpisodeId=pending.source?.id??this.restoredEpisodeId;
@@ -708,7 +728,7 @@ export function installStudioAiIpc() {
   ipcMain.handle("studio-ai:command", async (event, command: StudioAiCommand) => {
     const url = event.senderFrame?.url ?? "";
     if (!trusted.has(event.sender.id) || event.senderFrame !== event.sender.mainFrame || !(url.startsWith("file:") && /\/renderer\/index\.html(?:[?#]|$)/.test(url) || /^http:\/\/127\.0\.0\.1:5173(?:\/|$)/.test(url))) throw new Error("AI is available only inside the Studio window.");
-    if (!command || typeof command !== "object" || !["status","refresh","poll","new","logout","login","send","reopen","episodes","analyze","preferences","approve","execution","control","clip","job","preview","chats","history-more","history-change","memory","memory-change","prepared","continuation","job-control","turn-details","knowledge-list","knowledge-search","knowledge-read","knowledge-save","knowledge-delete","upload-choose","upload-begin","upload-next","upload-abort","transcript-page","editing-contract","local-episode-register","local-episode-send","local-episode-remove","local-model-start","local-model-poll","local-model-discard","local-plan-prepare","local-plan-approve","local-plan-confirm-save","local-plan-clear","checkpoints","reel-prepare","reel-render","reel-batch-prepare","reel-batch-render","reel-rank-start","reel-rank-poll","reel-rank-discard","reel-cancel","reel-open","reel-history"].includes(command.type)) throw new Error("Invalid AI command.");
+    if (!command || typeof command !== "object" || !["status","refresh","poll","new","logout","login","send","reopen","episodes","analyze","preferences","remember-show-reel-style","approve","execution","control","clip","job","preview","chats","history-more","history-change","memory","memory-change","prepared","continuation","job-control","turn-details","knowledge-list","knowledge-search","knowledge-read","knowledge-save","knowledge-delete","upload-choose","upload-begin","upload-next","upload-abort","transcript-page","editing-contract","local-episode-register","local-episode-send","local-episode-remove","local-model-start","local-model-poll","local-model-discard","local-plan-prepare","local-plan-approve","local-plan-confirm-save","local-plan-clear","checkpoints","reel-prepare","reel-render","reel-batch-prepare","reel-batch-render","reel-rank-start","reel-rank-poll","reel-rank-discard","reel-cancel","reel-open","reel-history"].includes(command.type)) throw new Error("Invalid AI command.");
     let client = windows.get(event.sender.id);
     if (!client) { client = new DesktopAi(event.sender); windows.set(event.sender.id,client); }
     return client.run(command);

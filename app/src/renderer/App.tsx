@@ -1195,13 +1195,13 @@ export default function App() {
     queueTimelineDraftChange(nextDraft);
   }
 
-  const [socialBrief,setSocialBrief]=useState<{episodeId:string;startMs:number;endMs:number;text:string}>();
+  const [socialBrief,setSocialBrief]=useState<{episodeId:string;startMs:number;endMs:number;text:string;payoff?:string}>();
   const reelSetupKey = reviewMedia?.episodeId ? "studio.clip-cameras."+reviewMedia.episodeId+"."+[...reviewMedia.cameras,...reviewMedia.audio].map(asset=>asset.id+"@"+(asset.sourceVersion??"")).join("|") : undefined;
-  function openSocialExport(episodeId: string, startMs: number, endMs: number, brief?: string, renderTitle?: string) {
+  function openSocialExport(episodeId: string, startMs: number, endMs: number, brief?: string, renderTitle?: string, payoff?:string) {
     if (activeEpisode?.id !== episodeId || timelineDraft.episodeId !== episodeId || recordingService.hasActiveCapture()) return;
     if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || startMs < 0 || endMs <= startMs || endMs > timelineDraft.durationMs) return;
     const selected = selectTimelinePoint(timelineDraft, { source: "timeline", trackId: "program", timestampMs: startMs, endTimestampMs: endMs });
-    setSocialBrief(brief ? {episodeId,startMs,endMs,text:brief} : undefined);
+    setSocialBrief(brief ? {episodeId,startMs,endMs,text:brief,payoff} : undefined);
     queueTimelineDraftChange(selected);
     setSelectedExportType("social-clip-placeholder");
     setView("export");
@@ -1216,7 +1216,7 @@ export default function App() {
     if (speakerRoutes.length<2 || new Set(speakerRoutes.map(r=>r.cameraId)).size!==speakerRoutes.length ||
         speakerRoutes.some(r=>!cameras.some(c=>c.id===r.cameraId))) return;
     const captionSpeakers = Object.fromEntries(microphones.map(t=>[t.id,typeof setup.captionSpeakers?.[t.id]==="string" ? setup.captionSpeakers[t.id] : t.label]));
-    const clip = {title:renderTitle.slice(0,80), speakerRoutes, captionSpeakers, burnCaptions:true, aiRankedPassage:true,
+    const clip = {title:renderTitle.slice(0,80), speakerRoutes, captionSpeakers, burnCaptions:true, aiRankedPassage:true,showReelStyle:true,captionPayoff:payoff,
       centerPortraitFaces:true, portrait4k:!(/\b(?:1080p|720p|no 4k)\b/i.test(brief??"")),
       headroomReduction:Number.isFinite(setup.headroomReduction)?Math.max(0,Math.min(6,setup.headroomReduction)):3};
     void startExport(false,"social-clip-placeholder",selected,clip);
@@ -1249,6 +1249,8 @@ export default function App() {
       type: exportType,
       burnSocialCaptions: clip?.burnCaptions,
       aiRankedPassage:clip?.aiRankedPassage,
+      showReelStyle:clip?.showReelStyle,
+      captionPayoff:clip?.captionPayoff,
       centerPortraitFaces: clip?.centerPortraitFaces,
       portrait4k: clip?.portrait4k,
       captionSpeakers: clip?.captionSpeakers,
@@ -2193,6 +2195,7 @@ export default function App() {
             onMasteringModeChange={setExportMasteringMode}
             onChooseDestination={() => void chooseExportDestinationFolder()}
             initialBrief={socialBrief && socialBrief.episodeId===timelineDraft.episodeId && socialBrief.startMs===timelineDraft.selection?.timestampMs && socialBrief.endMs===timelineDraft.selection?.endTimestampMs ? socialBrief.text : undefined}
+            initialPayoff={socialBrief && socialBrief.episodeId===timelineDraft.episodeId && socialBrief.startMs===timelineDraft.selection?.timestampMs && socialBrief.endMs===timelineDraft.selection?.endTimestampMs ? socialBrief.payoff : undefined}
             hasCaptions={timelineDraft.captions.length>0}
             socialCameras={timelineDraft.tracks.filter(track => track.kind === "camera" && track.includedInProgram && reviewMedia?.cameras.some(camera => camera.id === track.sourceAssetId && camera.status === "ready")).map(track=>({...track,posterUrl:reviewMedia?.cameras.find(camera=>camera.id===track.sourceAssetId)?.posterUrl}))}
             socialMicrophones={timelineDraft.tracks.filter(track=>track.kind === "microphone" && track.includedInProgram && !track.muted && reviewMedia?.audio.some(mic=>mic.id === track.sourceAssetId && mic.status === "ready"))}

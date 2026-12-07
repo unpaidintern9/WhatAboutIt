@@ -111,6 +111,7 @@ export type StudioAiCommand =
   | {type:"upload-next"}
   | {type:"upload-abort"}
   | {type:"knowledge-list"}
+  | {type:"remember-show-reel-style"}
   | {type:"knowledge-search";query:string}
   | {type:"knowledge-read";id:string}
   | {type:"knowledge-save";title:string;collection:string;text:string;id?:string;revision?:number}

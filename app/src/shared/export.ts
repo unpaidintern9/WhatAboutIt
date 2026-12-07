@@ -28,6 +28,8 @@ export interface SavedSocialClip {
 
 export interface SocialClipOptions {
   aiRankedPassage?: boolean;
+  showReelStyle?: boolean;
+  captionPayoff?: string;
   captionSpeakers?: Record<string,string>;
   centerPortraitFaces?: boolean;
   portrait4k?: boolean;
@@ -49,6 +51,8 @@ export function validClipSubtitles(cues: ClipSubtitle[], durationMs: number) {
 
 export interface ExportRequest {
   aiRankedPassage?: boolean;
+  showReelStyle?: boolean;
+  captionPayoff?: string;
   captionSpeakers?: Record<string,string>;
   centerPortraitFaces?: boolean;
   portrait4k?: boolean;

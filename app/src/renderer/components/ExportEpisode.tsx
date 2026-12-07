@@ -31,6 +31,7 @@ import { Button } from ".";
 
 interface ExportEpisodeProps {
   initialBrief?: string;
+  initialPayoff?: string;
   selectedType: ExportType;
   qualityPreset: ExportQualityPreset;
   job?: ExportJob;
@@ -110,6 +111,7 @@ const socialQualityCopy: typeof qualityCopy = {
 export function ExportEpisode({
   selectedType,
   initialBrief,
+  initialPayoff,
   qualityPreset,
   job,
   mediaToolsStatus,
@@ -157,6 +159,7 @@ export function ExportEpisode({
     "Done",
   ];
   const [clipTitle, setClipTitle] = useState("");
+  const [showReelStyle,setShowReelStyle]=useState(!!initialBrief);
   const [burnCaptions, setBurnCaptions] = useState(true);
   const [savedSetup] = useState(() => {
     try {
@@ -192,7 +195,7 @@ export function ExportEpisode({
   const [showSpeakerNames,setShowSpeakerNames]=useState(true);
   const [captionSpeakers,setCaptionSpeakers]=useState<Record<string,string>>(()=>Object.fromEntries(socialMicrophones.map(mic=>[mic.id,savedSetup?.captionSpeakers?.[mic.id]??mic.label.replace(/ mic$/i,"")])));
   const [centerPortraitFaces,setCenterPortraitFaces]=useState(!!initialBrief && !/\b(?:no|skip|without) (?:face )?centering\b/i.test(initialBrief));
-  const [portrait4k, setPortrait4k] = useState(!!initialBrief && /\b(?:4k|uhd)\b/i.test(initialBrief) && !/\b(?:no|skip|without) (?:4k|uhd)\b/i.test(initialBrief));
+  const [portrait4k, setPortrait4k] = useState(!!initialBrief && !/\b(?:1080p|720p|(?:no|skip|without) (?:4k|uhd))\b/i.test(initialBrief));
   const [rememberSetup, setRememberSetup] = useState(true);
   const [subtitles, setSubtitles] = useState<ClipSubtitle[]>();
   const [subtitleStatus, setSubtitleStatus] = useState("");
@@ -572,9 +575,10 @@ export function ExportEpisode({
           <label>
             <input type="checkbox" checked={portrait4k} disabled={isRunning} onChange={e=>setPortrait4k(e.target.checked)} />
             4K portrait · 2160 × 3840
-            <small>Enhances fine edges and upscales lower-resolution footage.</small>
+            <small>Upscales lower-resolution camera footage.</small>
           </label>
         )}
+        {selectedType==="social-clip-placeholder" && <label><input type="checkbox" checked={showReelStyle} disabled={isRunning} onChange={e=>setShowReelStyle(e.target.checked)}/> Natural · Pink punchline <small>Original skin texture, calibrated lighting where available, and pink emphasis on a verified payoff.</small></label>}
         {!isEditorHandoff ? (
           <div className="quality-preset-row" aria-label="Quality preset">
             {(["standard", "high", "archive"] as ExportQualityPreset[]).map(
@@ -742,6 +746,8 @@ export function ExportEpisode({
               speakerRoutes: followSpeakers ? speakerRoutes : undefined,
               framing,
               portrait4k,
+              showReelStyle,
+              captionPayoff:initialPayoff,
               centerPortraitFaces,
               captionSpeakers: showSpeakerNames && socialMicrophones.length>=2 && (hasCaptions || subtitles) ? captionSpeakers : undefined,
               headroomReduction,
