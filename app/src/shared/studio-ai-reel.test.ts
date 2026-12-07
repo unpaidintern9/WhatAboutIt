@@ -31,6 +31,14 @@ describe("bounded portrait reel plan",()=>{
  it("requires exact decoded sample coverage",()=>{expect(rmsWindows(new Int16Array(8000),1000)).toEqual([-120,-120]);expect(()=>rmsWindows(new Int16Array(7999),1000)).toThrow();});
  it("preserves repeated spoken words, rebases captions, rejects overlapping or unsafe control text",()=>{const c={id:"a",startMs:1100,endMs:1500,text:"yes yes"};const v=reelCaptions([c,{...c,id:"b"},{...c,id:"c",startMs:2000,endMs:2500}],1000,3000);expect(v).toHaveLength(2);expect(v[0]).toEqual({startMs:100,endMs:500,text:"yes yes"});expect(reelAss(v)).toContain("yes yes");expect(()=>reelCaptions([c,{...c,id:"b",text:"{\\pos(0,0)}"}],1000,3000)).toThrow();});
  it("builds a real two-input stack and a single continuous audio mix",()=>{const p:ReelPlan={id:"id",episodeId:request.episodeId,draftVersion:1,sourceRevision:"a",startMs:request.startMs,endMs:request.endMs,cameraA:request.cameraA,cameraB:request.cameraB,micA:request.micA,micB:request.micB,wideCamera:request.wideCamera,mode:"stack",sourceChecks:sources,shots:planReelShots({...request,mode:"stack"}),captions:[],captionTiming:"centisecond-nearest",audio:"continuous-two-microphone-mix",width:1080,height:1920,fps:30,qualityStatus:"EDITORIAL_REVIEW_REQUIRED",planHash:"x",expiresAt:0};p.sourceChecks=sources.map(s=>s.id===request.cameraA?{...s,brightness:.05}:s.id===request.micA?{...s,gain:1.2}:s);const f=reelRenderArgs(p,Object.fromEntries(sources.map(x=>[x.id,x.id+".mov"])),undefined,"result.mp4");expect(f.join(" ")).toContain("eq=brightness=0.05");expect(f.join(" ")).toContain("volume=1.2");expect(f.join(" ")).toContain("vstack=inputs=2:shortest=1");expect(f.join(" ")).toContain("amix=inputs=2:duration=shortest");expect(f.at(-1)).toBe("result.mp4");});
+ it("renders the saved camera finish and rejects out-of-bounds values",()=>{
+   const p:ReelPlan={id:"finish",episodeId:request.episodeId,draftVersion:1,sourceRevision:"source",startMs:1000,endMs:3000,cameraA:request.cameraA,cameraB:request.cameraB,micA:request.micA,micB:request.micB,mode:"speaker-a",sourceChecks:sources.map(s=>s.id===request.cameraA?{...s,brightness:.04,pictureTreatment:{sharpness:29,denoise:12,contrast:106,saturation:104}}:s),shots:[{startMs:0,endMs:2000,layout:"speaker-a",reason:"mapped speaker"}],captions:[],captionTiming:"centisecond-nearest",audio:"continuous-two-microphone-mix",width:1080,height:1920,fps:30,qualityStatus:"EDITORIAL_REVIEW_REQUIRED",planHash:"finish",expiresAt:0};
+   const render=()=>reelRenderArgs(p,Object.fromEntries(sources.map(s=>[s.id,s.id+".mov"])),undefined,"clip.mp4").join(" ");
+   expect(render()).toContain("eq=brightness=0.04:contrast=1.06:saturation=1.04,hqdn3d=0.48:0.48:0.72:0.72,unsharp=5:5:0.43:5:5:0");
+   p.sourceChecks[0].pictureTreatment={sharpness:101};
+   expect(render).toThrow("camera treatment");
+ });
+
 });
 
 describe("Sprint 29 reel selection and revision",()=>{

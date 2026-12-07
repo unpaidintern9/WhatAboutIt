@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createDefaultPodcastToolsState } from "../../shared/podcast-tools";
 import type { DeviceDefaults } from "../../shared/types";
 import { defaultRecordingPreferences } from "../../shared/types";
+import { assessRecordingStorage } from "../../shared/diagnostics";
 import { RecordingStudio } from "./RecordingStudio";
 
 const defaults: DeviceDefaults = {
@@ -80,17 +81,19 @@ function click(host: HTMLElement, label: string) {
 }
 
 describe("RecordingStudio", () => {
-  it("shows a storage caution without blocking recording", () => {
-    const { host } = renderStudio({ storageCaution: "Caution: 50 GB free. Watch remaining space." });
-    expect(host.textContent).toContain("Storage caution");
-    expect(host.textContent).toContain("Caution: 50 GB free");
-    expect(host.querySelector<HTMLButtonElement>("button.record")?.disabled).toBe(false);
-  });
-
-  it("blocks recording when storage is below the minimum", () => {
-    const { host } = renderStudio({ storageWarning: "Only 49 GB free · at least 50 GB is needed to start recording." });
-    expect(host.querySelector<HTMLButtonElement>("button.record")?.disabled).toBe(true);
-    expect(host.textContent).toContain("at least 50 GB is needed");
+  it.each([4, 0])("shows the recording control with %s GB free", (freeGb) => {
+    const storage = assessRecordingStorage({
+      status: { message: "Storage check ready", availableBytes: freeGb * 1024 ** 3 },
+      cameraCount: 3,
+      microphoneCount: 2,
+      estimatedMinutes: 120
+    });
+    const { host } = renderStudio({
+      storageWarning: storage.ready ? undefined : storage.message,
+      storageCaution: storage.caution
+    });
+    expect(host.textContent).toContain(storage.message);
+    expect(host.querySelector<HTMLButtonElement>("button.record")?.disabled).toBe(freeGb === 0);
   });
 
   it("keeps recording mute available during capture independently of headphone monitoring", async () => {

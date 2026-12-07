@@ -35,6 +35,8 @@ contextBridge.exposeInMainWorld("studio", {
   openEpisodeFolder: (episodeId: string): Promise<string> => ipcRenderer.invoke("episodes:open-folder", episodeId),
   openEpisodeLibraryFolder: (): Promise<string> => ipcRenderer.invoke("episodes:open-library-folder"),
   chooseLocalEpisodeFolder: (): Promise<EpisodeMetadata | undefined> => ipcRenderer.invoke("episodes:choose-local"),
+  openCloudEpisodeLibrary: () => openReviewEpisodeLibrary(true),
+  getCloudEpisodeMedia: (episodeId: string): Promise<import("../shared/collaboration").CloudEpisodeMedia> => ipcRenderer.invoke("collaboration:cloud:media", episodeId),
   listCloudEpisodes: (): Promise<CloudEpisodeSummary[]> => ipcRenderer.invoke("collaboration:cloud:list"),
   onCollaborationProjectPulled: (listener: (episodeId: string) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, episodeId: string) => listener(episodeId);
@@ -42,7 +44,7 @@ contextBridge.exposeInMainWorld("studio", {
     return () => ipcRenderer.removeListener("collaboration:project-pulled", handler);
   },
   uploadEpisodeToCloud: (episodeId: string, selection: CollaborationUploadSelection = "full-backup"): Promise<CollaborationSyncResult> => ipcRenderer.invoke("collaboration:cloud:upload", { episodeId, selection }),
-  downloadCloudEpisode: (episodeId: string): Promise<{ episode: EpisodeMetadata; sync: CollaborationSyncResult }> => ipcRenderer.invoke("collaboration:cloud:download", episodeId),
+  downloadCloudEpisode: (episodeId: string, reviewOnly = false): Promise<{ episode: EpisodeMetadata; sync: CollaborationSyncResult }> => ipcRenderer.invoke("collaboration:cloud:download", episodeId, reviewOnly),
   cancelCloudTransfer: (operationId: string): Promise<boolean> => ipcRenderer.invoke("collaboration:cloud:cancel", operationId),
   onCloudTransferProgress: (listener: (progress: CollaborationTransferProgress) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, progress: CollaborationTransferProgress) => listener(progress);
@@ -105,6 +107,9 @@ contextBridge.exposeInMainWorld("studio", {
       practice,
       learningProfile
     }),
+  rateSavedSocialClip: (episodeId:string, folder:string, rating:"more"|"less"|null):Promise<void> => ipcRenderer.invoke("export:rate-clip",episodeId,folder,rating),
+  listSavedSocialClips: (episodeId:string) => ipcRenderer.invoke("export:list-clips",episodeId),
+  renameSavedSocialClip: (episodeId:string,folder:string,title:string) => ipcRenderer.invoke("export:rename-clip",{episodeId,folder,title}),
   createExport: (request: ExportRequest): Promise<ExportJob> => ipcRenderer.invoke("export:create", request),
   chooseExportDestinationFolder: (): Promise<string | undefined> => ipcRenderer.invoke("export:choose-destination"),
   onExportProgress: (listener: (job: ExportJob) => void) => {
@@ -155,7 +160,7 @@ function ensureReviewCollaborationButton() {
     episodesButton.dataset.episodeLibraryLauncher = "true";
     episodesButton.textContent = "Episodes";
     episodesButton.title = "Choose another local or Cloudflare episode to review";
-    episodesButton.addEventListener("click", () => void openReviewEpisodeLibrary());
+    episodesButton.addEventListener("click", () => document.querySelector<HTMLButtonElement>('button[data-label="Episodes"]')?.click());
     actions.prepend(episodesButton);
   }
   if (!actions.querySelector("[data-collaboration-launcher]")) {
@@ -200,7 +205,7 @@ const reviewLibraryStyle = `
 `;
 
 let reviewLibraryOpen = false;
-let activatingRequestedEpisode = false;
+
 
 function makeActionButton(label: string, action: string, episodeId?: string, secondary = false) {
   const button = document.createElement("button");
@@ -242,34 +247,36 @@ function episodeRow(title: string, detail: string, source: "local" | "cloud", ep
   if (source === "local") {
     actions.append(makeActionButton("Review", "review-local", episodeId), makeActionButton("Open Folder", "open-folder", episodeId, true), makeActionButton("Upload / Sync", "upload", episodeId, true), makeActionButton("Delete Episode", "delete-local", episodeId, true));
   } else {
-    actions.append(makeActionButton("Stream Review", "review-cloud", episodeId), makeActionButton("Download All", "download-cloud", episodeId, true));
+    actions.append(makeActionButton("Open for review", "review-cloud", episodeId), makeActionButton("Download for editing", "download-cloud", episodeId, true));
   }
   row.append(info, actions);
   return row;
 }
 
-async function populateReviewLibrary(container: HTMLElement, status: HTMLElement) {
+async function populateReviewLibrary(container: HTMLElement, status: HTMLElement, cloudOnly: boolean) {
   container.replaceChildren();
   status.textContent = "Loading local and cloud episodes…";
   const [localEpisodes, cloudResult, config] = await Promise.all([
-    ipcRenderer.invoke("episodes:list") as Promise<EpisodeMetadata[]>,
+    cloudOnly ? [] : ipcRenderer.invoke("episodes:list") as Promise<EpisodeMetadata[]>,
     (ipcRenderer.invoke("collaboration:cloud:list") as Promise<CloudEpisodeSummary[]>)
       .then((episodes) => ({ episodes, error: undefined as string | undefined }))
       .catch((error: unknown) => ({ episodes: [] as CloudEpisodeSummary[], error: error instanceof Error ? error.message : "Cloudflare could not be reached." })),
     (ipcRenderer.invoke("collaboration:remote-config:get") as Promise<{ apiUrl?: string }>).catch((): { apiUrl?: string } => ({}))
   ]);
 
-  const localTitle = document.createElement("h3");
-  localTitle.textContent = "On this computer";
-  localTitle.style.cssText = "margin:4px 0 3px;color:#f6e5dd;font-size:16px;";
-  container.append(localTitle);
-  if (localEpisodes.length === 0) {
-    const empty = document.createElement("p");
-    empty.textContent = "No local episodes yet.";
-    empty.style.cssText = "color:#bda9a2;font-size:13px;";
-    container.append(empty);
-  } else {
-    localEpisodes.forEach((episode) => container.append(episodeRow(episode.title, `${episode.guestName || "Solo episode"} · ${new Date(episode.createdAt).toLocaleDateString()} · Local`, "local", episode.id)));
+  if (!cloudOnly) {
+    const localTitle = document.createElement("h3");
+    localTitle.textContent = "On this computer";
+    localTitle.style.cssText = "margin:4px 0 3px;color:#f6e5dd;font-size:16px;";
+    container.append(localTitle);
+    if (localEpisodes.length === 0) {
+      const empty = document.createElement("p");
+      empty.textContent = "No local episodes yet.";
+      empty.style.cssText = "color:#bda9a2;font-size:13px;";
+      container.append(empty);
+    } else {
+      localEpisodes.forEach((episode) => container.append(episodeRow(episode.title, `${episode.guestName || "Solo episode"} · ${new Date(episode.createdAt).toLocaleDateString()} · Local`, "local", episode.id)));
+    }
   }
 
   const cloudTitle = document.createElement("h3");
@@ -292,38 +299,12 @@ async function populateReviewLibrary(container: HTMLElement, status: HTMLElement
     empty.style.cssText = "color:#bda9a2;font-size:13px;";
     container.append(empty);
   } else {
-    cloudResult.episodes.forEach((episode) => container.append(episodeRow(episode.title, `${episode.guestName || "Solo episode"} · ${episode.assetCount} files · Cloud`, "cloud", episode.id)));
+    cloudResult.episodes.forEach((episode) => container.append(episodeRow(episode.title, `${episode.guestName || "Solo episode"} · ${episode.assetCount} files · ${formatTransferBytes(episode.totalBytes)}`, "cloud", episode.id)));
   }
-  status.textContent = "Choose an episode. Local originals stay on the recording computer; cloud review downloads only what needs updating.";
+  status.textContent = "Open for review streams a preview when available. Download for editing saves all available project files and media on this computer.";
 }
 
-function requestEpisodeActivation(episodeId: string) {
-  window.sessionStorage.setItem("whataboutit-review-episode-id", episodeId);
-  const next = new URL(window.location.href);
-  next.searchParams.set("view", "home");
-  next.searchParams.set("reviewEpisode", episodeId);
-  window.location.assign(next.toString());
-}
-
-async function activateRequestedEpisode() {
-  if (activatingRequestedEpisode) return;
-  const episodeId = window.sessionStorage.getItem("whataboutit-review-episode-id") || new URLSearchParams(window.location.search).get("reviewEpisode");
-  if (!episodeId) return;
-  const cards = Array.from(document.querySelectorAll<HTMLButtonElement>(".episode-card"));
-  if (cards.length === 0) return;
-  activatingRequestedEpisode = true;
-  try {
-    const episodes = (await ipcRenderer.invoke("episodes:list")) as EpisodeMetadata[];
-    const index = episodes.findIndex((episode) => episode.id === episodeId);
-    if (index < 0 || !cards[index]) return;
-    window.sessionStorage.removeItem("whataboutit-review-episode-id");
-    cards[index].click();
-  } finally {
-    activatingRequestedEpisode = false;
-  }
-}
-
-async function openReviewEpisodeLibrary() {
+async function openReviewEpisodeLibrary(cloudOnly = false) {
   if (reviewLibraryOpen) return;
   reviewLibraryOpen = true;
   const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
@@ -339,11 +320,11 @@ async function openReviewEpisodeLibrary() {
   header.style.cssText = "display:flex;justify-content:space-between;gap:16px;align-items:flex-start;";
   const copy = document.createElement("div");
   const title = document.createElement("h2");
-  title.textContent = "Review an Episode";
+  title.textContent = cloudOnly ? "Cloud episodes" : "Review an Episode";
   title.id = "review-library-title";
   title.style.cssText = "margin:0;font-size:24px;";
   const subtitle = document.createElement("p");
-  subtitle.textContent = "Open a local episode or a shared Cloudflare episode. The selected episode's file folder opens with Review.";
+  subtitle.textContent = "Choose an episode to open in Studio.";
   subtitle.style.cssText = "margin:6px 0 0;color:#bda9a2;font-size:13px;";
   copy.append(title, subtitle);
   const close = makeActionButton("Close", "close", undefined, true);
@@ -352,7 +333,8 @@ async function openReviewEpisodeLibrary() {
   utilities.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;margin:18px 0 8px;";
   const cancelTransfer = makeActionButton("Cancel transfer", "cancel-transfer", undefined, true);
   cancelTransfer.hidden = true;
-  utilities.append(makeActionButton("Open from this computer", "choose-local"), makeActionButton("Open Episodes Folder", "open-library", undefined, true), makeActionButton("Refresh", "refresh", undefined, true), cancelTransfer);
+  if (!cloudOnly) utilities.append(makeActionButton("Open from this computer", "choose-local"), makeActionButton("Open Episodes Folder", "open-library", undefined, true));
+  utilities.append(makeActionButton("Refresh", "refresh", undefined, true), cancelTransfer);
   const status = document.createElement("p");
   status.style.cssText = "min-height:18px;color:#ceb9b0;font-size:12px;margin:10px 0;";
   status.setAttribute("aria-live", "polite");
@@ -423,6 +405,11 @@ async function openReviewEpisodeLibrary() {
     if (previousFocus?.isConnected) previousFocus.focus();
   };
 
+  function requestEpisodeActivation(episodeId: string) {
+    closeOverlay();
+    window.dispatchEvent(new CustomEvent("studio:open-review-episode", { detail: episodeId }));
+  }
+
   function handleModalKeyDown(event: KeyboardEvent) {
     if (event.key === "Escape") {
       event.preventDefault();
@@ -456,7 +443,7 @@ async function openReviewEpisodeLibrary() {
     if (transferActive && action !== "cancel-transfer") return;
     try {
       if (action === "close") return closeOverlay();
-      if (action === "refresh") return void populateReviewLibrary(list, status);
+      if (action === "refresh") return await populateReviewLibrary(list, status, cloudOnly);
       if (action === "cancel-transfer" && activeOperationId) {
         setLibraryButtonDisabled(cancelTransfer, true);
         transferLabel.textContent = "Cancelling transfer";
@@ -478,7 +465,7 @@ async function openReviewEpisodeLibrary() {
         setLibraryButtonDisabled(button, true);
         try {
           const deleted = await ipcRenderer.invoke("episodes:delete", episodeId) as boolean;
-          if (deleted) { await populateReviewLibrary(list, status); status.textContent = "Episode deleted from this computer. Disk space is now available."; }
+          if (deleted) { await populateReviewLibrary(list, status, cloudOnly); status.textContent = "Episode deleted from this computer. Disk space is now available."; }
         } finally { setLibraryButtonDisabled(button, false); }
         return;
       }
@@ -501,7 +488,7 @@ async function openReviewEpisodeLibrary() {
         const result = (await ipcRenderer.invoke("collaboration:cloud:upload", { episodeId, selection: "full-backup" })) as CollaborationSyncResult;
         status.textContent = result.message;
         setTransferActive(false);
-        await populateReviewLibrary(list, status);
+        await populateReviewLibrary(list, status, cloudOnly);
         return;
       }
       if (action === "review-cloud" || action === "download-cloud") {
@@ -523,33 +510,15 @@ async function openReviewEpisodeLibrary() {
     }
   });
 
-  await populateReviewLibrary(list, status).catch((error) => {
+  await populateReviewLibrary(list, status, cloudOnly).catch((error) => {
     status.textContent = error instanceof Error ? error.message : "The episode library could not load.";
   });
 }
 
-function interceptReviewNavigation() {
-  document.addEventListener(
-    "click",
-    (event) => {
-      const reviewButton = (event.target as Element | null)?.closest('button[data-label="Review"]') as HTMLButtonElement | null;
-      if (!reviewButton) return;
-      event.preventDefault();
-      event.stopPropagation();
-      event.stopImmediatePropagation();
-      void openReviewEpisodeLibrary();
-    },
-    true
-  );
-}
-
 window.addEventListener("DOMContentLoaded", () => {
   ensureReviewCollaborationButton();
-  interceptReviewNavigation();
-  void activateRequestedEpisode();
   const observer = new MutationObserver(() => {
     ensureReviewCollaborationButton();
-    void activateRequestedEpisode();
   });
   observer.observe(document.documentElement, { childList: true, subtree: true });
 });

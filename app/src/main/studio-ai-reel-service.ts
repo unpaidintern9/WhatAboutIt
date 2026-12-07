@@ -11,7 +11,10 @@ import {stableJson} from "../shared/studio-ai-v26";
 import {parseReelAudio,compareReelAudio} from "../shared/studio-ai-output-audio";
 import {localReelId,storeReelReceipt,recoverReelMetadata} from "../shared/studio-ai-reel-history";
 import {getTimelineKeepRanges} from "../shared/timeline";
-import {buildReelRanking} from "../shared/studio-ai-reel-ranking";
+import {readReelExamples} from "./reel-preference-store";
+import {fitReelPreference} from "../shared/reel-preference";
+import {listSavedSocialClips} from "./export-store";
+import {buildReelRanking,uncutReelPassages} from "../shared/studio-ai-reel-ranking";
 import {analyzeLocalReelSpeech} from "./local-transcription-store";
 import {detectReelFaces} from "./studio-ai-face-detector";
 import {captionEditorialReview} from "../shared/vendor/studio-sprint27/production-captions.mjs";
@@ -72,6 +75,7 @@ export class StudioReelSession{
   const ids=validateReelRequest(request,draft.durationMs),catalog=[...media.cameras,...media.audio],sources:ReelSource[]=[],files:Record<string,string>={};
   for(const id of ids){
    const a=catalog.find(x=>x.id===id),tracks=draft.tracks.filter(x=>x.sourceAssetId===id&&x.includedInProgram);
+   if(a?.isDownloadedReviewCopy)throw Error("This track is a downloaded review copy. Use Social Clip to edit it locally, or restore the original for verified reel production.");
    if(!a?.filePath||tracks.length!==1||!Number.isSafeInteger(a.durationMs)||a.durationMs!<=0)throw Error("Choose ready local original tracks.");
    const track=tracks[0];
    if(!Number.isSafeInteger(track.syncOffsetMs))throw Error("Source clock offset is unknown.");
@@ -81,7 +85,10 @@ export class StudioReelSession{
    const pin=await hashAsset(root,protectedOriginal?{...a,originalFilePath:undefined}:a,track.syncOffsetMs,signal,media.episodeFolder);
    const focus=(n:number)=>Math.max(0,Math.min(1,(n+100)/200));
    files[id]=await safeFile(root,path.join(root,path.relative(path.resolve(media.episodeFolder),path.resolve(a.filePath))));
-   sources.push({id,kind:pin.kind,durationMs:a.durationMs!,offsetMs:track.syncOffsetMs,focusX:focus(track.positionX),focusY:focus(track.positionY),...(a.kind==="audio"?{gain:track.volume/100,audioTreatment:{audioPreset:track.audioPreset,noiseReduction:track.noiseReduction,noiseGateDb:track.noiseGateDb,deEsser:track.deEsser,compression:track.compression,eqLowDb:track.eqLowDb,eqMidDb:track.eqMidDb,eqHighDb:track.eqHighDb}}:{brightness:track.brightness/100}),sha256:pin.sha256,bytes:pin.bytes,...(protectedOriginal?{protectedOriginal}:{})});
+   sources.push({id,kind:pin.kind,durationMs:a.durationMs!,offsetMs:track.syncOffsetMs,focusX:focus(track.positionX),focusY:focus(track.positionY),...(a.kind==="audio"?{gain:track.volume/100,audioTreatment:{audioPreset:track.audioPreset,noiseReduction:track.noiseReduction,noiseGateDb:track.noiseGateDb,deEsser:track.deEsser,compression:track.compression,eqLowDb:track.eqLowDb,eqMidDb:track.eqMidDb,eqHighDb:track.eqHighDb}}:{
+    brightness:track.brightness/100,
+    pictureTreatment:{contrast:track.contrast??100,saturation:track.saturation??100,temperature:track.temperature??0,tint:track.tint??0,denoise:track.denoise??0,sharpness:track.sharpness??0}
+   }),sha256:pin.sha256,bytes:pin.bytes,...(protectedOriginal?{protectedOriginal}:{})});
   }
   validateReelCoverage(request,sources);await readSaved(root,request.episodeId,request.expectedIdentity);idle(signal);
   if(this.inventory()!==media)throw Error("Review inventory changed during source verification.");
@@ -210,15 +217,21 @@ export class StudioReelSession{
     published=true;return receipt;
    }finally{if(!published){const stat=await fs.lstat(folder).catch(()=>undefined);if(stat?.isDirectory()&&!stat.isSymbolicLink()&&child(bound.root,folder)&&path.relative(folder,await fs.realpath(folder))==="")await fs.rm(folder,{recursive:true,force:true});}}
  }
- async rankingContext(episodeId:string,expectedIdentity:string,goal:string,targetMs:number){
+ async rankingContext(episodeId:string,expectedIdentity:string,goal:string,targetMs:number,selection?:{startMs:number;endMs:number}){
   const media=this.inventory();if(!media||media.episodeId!==episodeId)throw Error("Open the current saved episode.");
   return this.work("preparing",async signal=>{
    const root=await episodeRoot(episodeId);
    if(path.relative(root,await fs.realpath(media.episodeFolder))!=="")throw Error("Review folder changed.");
    const draft=await readSaved(root,episodeId,expectedIdentity);
-   const context=buildReelRanking(draft.captions,draft.durationMs,getTimelineKeepRanges(draft),targetMs,goal,randomUUID());
+   if(selection && (!Number.isSafeInteger(selection.startMs) || !Number.isSafeInteger(selection.endMs) || selection.endMs<=selection.startMs || selection.startMs!==draft.selection?.timestampMs || selection.endMs!==draft.selection?.endTimestampMs)) throw Error("The selected passage changed. Select it in Review and try again.");
+   const ranges=getTimelineKeepRanges(draft).map(r=>selection ? {startMs:Math.max(selection.startMs,r.startMs),endMs:Math.min(selection.endMs,r.endMs)} : r).filter(r=>r.endMs>r.startMs);
+   const examples=await readReelExamples();
+   const preference=fitReelPreference([...examples.values()]);
+   const wantsNew = !selection && /\b(?:more|different|another|fresh|new (?:clips?|reels?|moments?|highlights?))\b/i.test(goal) && !/\b(?:remake|recut|re-edit|same passage)\b/i.test(goal);
+   const available = wantsNew ? uncutReelPassages(ranges,(await listSavedSocialClips(episodeId)).flatMap(c=>c.sourceRange?[c.sourceRange]:[])) : ranges;
+   const context=buildReelRanking(draft.captions,draft.durationMs,available,targetMs,goal,randomUUID(),preference);
    const win=BrowserWindow.fromWebContents(this.contents);if(!win||win.isDestroyed())throw Error("Studio window unavailable.");
-   const answer=await dialog.showMessageBox(win,{type:"question",title:"Compare local highlight candidates",message:"Share these "+context.candidates.length+" exact caption excerpts for editorial ranking?",detail:"Sample of "+context.eligibleCount+" non-overlapping eligible caption windows. This is not exhaustive episode-wide semantic coverage. The conversation service saves submitted text; historical recall is excluded by default. No recording or paths are uploaded.\n\n"+context.prompt,buttons:["Cancel","Rank selected excerpts"],defaultId:0,cancelId:0,noLink:true});
+   const answer=await dialog.showMessageBox(win,{type:"question",title:"Compare local highlight candidates",message:"Share these "+context.candidates.length+" exact caption excerpts for editorial ranking?",detail:(selection?"Selected passage "+(selection.startMs/1000)+"–"+(selection.endMs/1000)+" seconds. ":"")+"Sample of "+context.eligibleCount+" non-overlapping eligible caption windows. This is not exhaustive episode-wide semantic coverage. The private text-ranking service receives these excerpts and saves the result. No recording or paths are uploaded.\n\n"+context.prompt,buttons:["Cancel","Rank selected excerpts"],defaultId:0,cancelId:0,noLink:true});
    if(answer.response!==1)throw Error("Highlight context sharing cancelled.");
    idle(signal);await readSaved(root,episodeId,expectedIdentity);if(this.inventory()?.episodeId!==episodeId)throw Error("Episode changed.");
    return context;

@@ -11,7 +11,7 @@ import { runOfflineAutoEdit } from "../shared/auto-edit";
 describe("Phase 5C flow", () => {
   it("smoke tests the full MVP flow surfaces from launch to export", async () => {
     const routes = [
-      ["home", "Ready when you are."],
+      ["home", "Your recordings and edits"],
       ["new-episode", "New Episode"],
       ["device-setup", "Let's check your studio"],
       ["recording", "Everything is saving locally"],

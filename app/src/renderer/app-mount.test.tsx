@@ -60,9 +60,9 @@ describe("app mount", () => {
       startWithHome?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
 
-    expect(host.textContent).toContain("Ready when you are.");
+    expect(host.querySelector('[aria-label="Episode library"]')).toBeTruthy();
     expect(host.textContent).toContain("New Episode");
-    expect(host.textContent).toContain("Camera 1");
+    expect(host.querySelector('[aria-label="Search episodes"]')).toBeTruthy();
     expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({ onboarding: { guidedTour: "never" } }));
   });
 

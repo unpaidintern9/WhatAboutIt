@@ -87,6 +87,7 @@ export interface TimelineCameraDecision {
 }
 
 export interface TimelineCaptionCue {
+  speaker?: string;
   id: string;
   startMs: number;
   endMs: number;
@@ -352,6 +353,10 @@ export function withTimelineDraftDefaults(draft: Partial<TimelineDraft> | null |
 }
 
 export function syncTimelineTracksWithMedia(draft: TimelineDraft, media: ReviewMediaInventory): TimelineDraft {
+  const programDuration = media.program.durationMs;
+  if (!draft.durationMs && media.hasPlayableProgram && programDuration && Number.isFinite(programDuration) && programDuration > 0) {
+    draft = { ...draft, durationMs: programDuration };
+  }
   const mediaByAssetId = new Map(
     [media.program, ...media.cameras, ...media.audio].map((asset) => [asset.id, asset])
   );
@@ -395,7 +400,7 @@ export function addTimelineCaption(draft: TimelineDraft, startMs: number, endMs 
   return commitTimelineMutation(draft, { ...draft, captions: [...draft.captions, cue] }, "Add caption", undefined, now);
 }
 
-export function updateTimelineCaption(draft: TimelineDraft, cueId: string, patch: Partial<Pick<TimelineCaptionCue, "startMs" | "endMs" | "text">>, now = new Date().toISOString()) {
+export function updateTimelineCaption(draft: TimelineDraft, cueId: string, patch: Partial<Pick<TimelineCaptionCue, "startMs" | "endMs" | "text" | "speaker">>, now = new Date().toISOString()) {
   const captions = draft.captions.map((cue) => {
     if (cue.id !== cueId) return cue;
     const startMs = Math.max(0, Math.round(patch.startMs ?? cue.startMs));
@@ -495,6 +500,7 @@ export function replaceTimelineCaptions(draft: TimelineDraft, captions: Timeline
         id: cue.id || `caption-${now}-${index + 1}`,
         startMs,
         endMs: Math.min(maxTimestamp, Math.max(startMs + 250, Math.round(cue.endMs))),
+        ...(cue.speaker?.trim() ? {speaker:cue.speaker.trim().slice(0,40)} : {}),
         text: cue.text.trim()
       };
     })

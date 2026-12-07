@@ -1,3 +1,5 @@
+import { captionWithSpeaker } from "./local-transcription";
+import { pictureFilters } from "./studio-picture-treatment";
 import type {ReelRequest,ReelSource,ReelShot,ReelLayout,ReelCaption,ReelPlan} from "./studio-ai-reel-types";
 import type {TimelineCaptionCue} from "./timeline";
 import {createAudioTreatment} from "./studio-audio-treatment-filters";
@@ -146,7 +148,15 @@ export function parseReelLoudness(log:string,m:ReelMastering):ReelLoudness|undef
  return {integratedLufs,truePeakDb,targetLufs:m.targetLufs,targetTruePeakDb:m.truePeakDb,withinTolerance:Math.abs(integratedLufs-m.targetLufs)<=2&&truePeakDb<=m.truePeakDb+.5};
  }catch{return undefined;}
 }
+const pictureLimits = { contrast:[50,200], saturation:[0,200], temperature:[-100,100], tint:[-100,100], denoise:[0,100], sharpness:[0,100] } as const;
 function checkedTreatment(s:ReelSource){
+ if(s.pictureTreatment !== undefined){
+  if(s.kind !== "video" || !s.pictureTreatment || typeof s.pictureTreatment !== "object" || Array.isArray(s.pictureTreatment)) throw Error("Invalid saved camera treatment.");
+  for(const [key,value] of Object.entries(s.pictureTreatment)){
+   const range=Object.hasOwn(pictureLimits,key) ? pictureLimits[key as keyof typeof pictureLimits] : undefined;
+   if(!range || typeof value !== "number" || !Number.isFinite(value) || value<range[0] || value>range[1]) throw Error("Invalid saved camera treatment.");
+  }
+ }
  if(s.audioTreatment!==undefined){if(s.kind!=="audio")throw Error("Audio treatment requires a microphone.");validateAudioTreatment(s.audioTreatment);}
  if(s.gain!==undefined&&(s.kind!=="audio"||!Number.isFinite(s.gain)||s.gain<.5||s.gain>2))throw Error("Saved microphone gain is outside the supported reel range (0.5–2).");
  if(s.brightness!==undefined&&(s.kind!=="video"||!Number.isFinite(s.brightness)||s.brightness<-.1||s.brightness>.1))throw Error("Saved camera brightness is outside the supported reel range (−0.10–0.10).");
@@ -154,7 +164,8 @@ function checkedTreatment(s:ReelSource){
 }
 export function reelCaptions(cues:TimelineCaptionCue[],start:number,end:number):ReelCaption[]{
  const out:ReelCaption[]=[];
- for(const c of cues){if(c.endMs<=start||c.startMs>=end)continue;
+ for(const cue of cues){
+  const c={...cue,text:captionWithSpeaker(cue)};if(c.endMs<=start||c.startMs>=end)continue;
   if(!Number.isSafeInteger(c.startMs)||!Number.isSafeInteger(c.endMs)||c.endMs<=c.startMs||typeof c.text!=="string"||!c.text.trim()||c.text.length>160||/[{}\\]/.test(c.text)||Array.from(c.text).some(ch=>ch.charCodeAt(0)<32&&ch!=="\n"))throw Error("Caption contains unsupported text or timing. Review its exact text first.");
   const a=Math.max(0,Math.round((Math.max(start,c.startMs)-start)/10)*10),b=Math.min(end-start,Math.round((Math.min(end,c.endMs)-start)/10)*10);
   if(b<=a)throw Error("Caption collapsed at the reel boundary; review timing.");
@@ -215,7 +226,7 @@ export function reelRenderArgs(plan:ReelPlan,files:Record<string,string>,caption
  const shotPart=(id:string,shot:ReelShot,i:number,height:number,label:string)=>{
   const src=plan.sourceChecks.find(s=>s.id===id)!;
   const {brightness}=checkedTreatment(src),track=plan.faceTracks?.find(t=>t.cameraId===id),crop=track?faceCropExpressions(track,shot,duration):{x:"(in_w-out_w)*"+src.focusX.toFixed(4),y:"(in_h-out_h)*"+src.focusY.toFixed(4)};
-  f.push("[cam"+ids.indexOf(id)+"s"+i+"]trim=start_frame="+(shot.startMs*30/1000)+":end_frame="+(shot.endMs*30/1000)+",setpts=PTS-STARTPTS,scale=1080:"+height+":force_original_aspect_ratio=increase,crop=1080:"+height+":"+crop.x+":"+crop.y+",setsar=1"+(brightness?",eq=brightness="+brightness:"")+",format=yuv420p["+label+"]");
+  f.push("[cam"+ids.indexOf(id)+"s"+i+"]trim=start_frame="+(shot.startMs*30/1000)+":end_frame="+(shot.endMs*30/1000)+",setpts=PTS-STARTPTS,scale=1080:"+height+":force_original_aspect_ratio=increase,crop=1080:"+height+":"+crop.x+":"+crop.y+",setsar=1"+(src.pictureTreatment ? ","+pictureFilters({...src.pictureTreatment,brightness:brightness*100}).join(",") : brightness ? ",eq=brightness="+brightness : "")+",format=yuv420p["+label+"]");
  };
  plan.shots.forEach((shot,i)=>{
   const label="shot"+i,selected=shotCameras(shot);

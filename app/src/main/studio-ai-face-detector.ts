@@ -11,17 +11,36 @@ const exec=promisify(execFile);
 type Observation={timestamp_ticks:number;faces:{x_min:number;y_min:number;x_max:number;y_max:number;geometry_quality:number}[]};
 /** Native Windows built-in face geometry, no identification, network, model acquisition or arbitrary scripts.
  * Only the dedicated fixed helper and FFmpeg-created frames are passed to the OS process. */
-export async function detectReelFaces(file:string,startMs:number,durationMs:number,cameraId:string,folder:string,tools:MediaTools,signal:AbortSignal):Promise<ReelFaceTrack>{
+async function readFaceSamples(file:string,startMs:number,durationMs:number,folder:string,tools:MediaTools,signal:AbortSignal,samplesPerSecond:number){
  idle(signal);
  if(process.platform!=="win32"||!Number.isSafeInteger(startMs)||startMs<0||!Number.isSafeInteger(durationMs)||durationMs<2000||durationMs>60000)throw Error("Local face tracking requires Windows and a 2–60 second source interval.");
  await fs.mkdir(folder);
- await runFfmpeg(["-y","-v","error","-ss",(startMs/1000).toFixed(3),"-i",file,"-t",(durationMs/1000).toFixed(3),"-map","0:v:0","-an","-vf","fps=2:start_time=0,scale=960:960:force_original_aspect_ratio=decrease,setsar=1","-start_number","0",path.join(folder,"frame-%06d.png")],tools,signal);
+ await runFfmpeg(["-y","-v","error","-ss",(startMs/1000).toFixed(3),"-i",file,"-t",(durationMs/1000).toFixed(3),"-map","0:v:0","-an","-vf","fps="+samplesPerSecond+":start_time=0,scale=960:960:force_original_aspect_ratio=decrease,setsar=1","-start_number","0",path.join(folder,"frame-%06d.png")],tools,signal);
  idle(signal);
  const script=app.isPackaged?path.join(process.resourcesPath,"studio-face-detector.ps1"):path.resolve(__dirname,"../../build/studio-face-detector.ps1");
  const exe=path.join(process.env.SystemRoot??"C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe");
  const r=await exec(exe,["-NoProfile","-NonInteractive","-File",script,"-FrameFolder",folder],{windowsHide:true,shell:false,signal,timeout:120000,maxBuffer:1024*1024}).catch(e=>{idle(signal);throw Error("Windows face detection unavailable or blocked by local policy. Disable automatic face centering or enable the approved runtime. "+(e instanceof Error?e.message.slice(0,180):""));});
  idle(signal);
- return trackFromWindowsSamples(JSON.parse(r.stdout),cameraId,durationMs);
+ return JSON.parse(r.stdout) as {schema:string;frames:{width:number;height:number;faces:{x:number;width:number}[]}[]};
+}
+export async function detectReelFaces(file:string,startMs:number,durationMs:number,cameraId:string,folder:string,tools:MediaTools,signal:AbortSignal):Promise<ReelFaceTrack>{
+ return trackFromWindowsSamples(await readFaceSamples(file,startMs,durationMs,folder,tools,signal,2),cameraId,durationMs);
+}
+
+export async function detectPortraitPosition(file:string,startMs:number,durationMs:number,folder:string,tools:MediaTools,signal:AbortSignal){
+ const sampleMs=Math.min(durationMs,60000);
+ const sample=await readFaceSamples(file,startMs+Math.floor((durationMs-sampleMs)/2),sampleMs,folder,tools,signal,Math.max(.6,3/(sampleMs/1000)));
+ if(sample.schema!=="studio.windows-face-samples.v1"||!sample.frames.length)return undefined;
+ const centers=sample.frames.flatMap(({width,height,faces})=>{
+   if(faces.length!==1||width<=0||height<=0)return [];
+   const face=faces[0],cropWidth=Math.min(width,height*9/16);
+   if(!Number.isFinite(face.x)||!Number.isFinite(face.width)||face.width<=0||face.x<0||face.x+face.width>width||cropWidth===width)return [];
+   return [200*((face.x+face.width/2)-cropWidth/2)/(width-cropWidth)-100];
+ }).sort((a,b)=>a-b);
+ if(centers.length<Math.max(2,sample.frames.length/2))return undefined;
+ const mid=Math.floor(centers.length/2);
+ const position=centers.length%2?centers[mid]:(centers[mid-1]+centers[mid])/2;
+ return Math.max(-100,Math.min(100,position));
 }
 export function trackFromWindowsSamples(value:unknown,cameraId:string,durationMs:number):ReelFaceTrack{
  const v=value as {schema?:unknown;frames?:{index:number;width:number;height:number;faces:{x:number;y:number;width:number;height:number}[]}[]};

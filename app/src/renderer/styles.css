@@ -10659,3 +10659,18 @@ body .studio-shell--review .edit-source-monitor.is-maximized .review-player-stag
 body .studio-shell--review .edit-source-monitor.is-maximized .edit-transport {
   flex: 0 0 auto;
 }
+
+.review-camera-plan {
+  margin: 0.5rem 0;
+}
+.review-camera-plan summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.review-camera-plan > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 0.5rem;
+}

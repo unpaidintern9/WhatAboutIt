@@ -65,7 +65,7 @@ export type StudioAiSnapshot = {
   reelPlan?:ReelPlan;
   reelBatch?:ReelBatch;
   reelRankPending?:boolean;
-  reelRanking?:{episodeId:string;identity:string;eligibleCount:number;sampledCount:number;choices:ReelRankChoice[]};
+  reelRanking?:{episodeId:string;identity:string;goal?:string;targetMs?:number;selection?:{startMs:number;endMs:number};eligibleCount:number;sampledCount:number;choices:ReelRankChoice[]};
   reelReceipt?:ReelReceipt;
   reelReceipts?:ReelReceipt[];
   reelProgress?:{phase:"preparing"|"rendering"|"validating";progress:number};
@@ -74,8 +74,7 @@ export type StudioAiCommand =
   | {type:"local-episode-register";episodeId:string;expectedIdentity:string;options:LocalContextOptions}
   | {type:"local-episode-send";episodeId:string;expectedIdentity:string;question:string}
   | {type:"local-episode-remove";action:"delete"|"revoke"}
-  | { type: "status" | "refresh" | "poll" | "new" | "logout" }
-  | { type: "login"; code: string }
+  | { type: "status" | "refresh" | "poll" | "new" | "logout" | "login" }
   | { type: "send"; message: string; episodeId?: string; indexable?:boolean; resultId?:string;uploadId?:string }
   | { type: "reopen"; conversationId: string }
   | { type: "episodes"; query: string; cursor?: string }
@@ -99,7 +98,7 @@ export type StudioAiCommand =
   | {type:"checkpoints";jobId:string;cursor?:string}
   | {type:"reel-prepare";request:ReelRequest}
   | {type:"reel-render";id:string;hash:string}
-  | {type:"reel-rank-start";episodeId:string;expectedIdentity:string;goal:string;targetMs:number}
+  | {type:"reel-rank-start";episodeId:string;expectedIdentity:string;goal:string;targetMs:number;selection?:{startMs:number;endMs:number}}
   | {type:"reel-rank-poll"}
   | {type:"reel-rank-discard"}
   | {type:"reel-batch-prepare";requests:ReelRequest[]}
@@ -112,6 +111,7 @@ export type StudioAiCommand =
   | {type:"upload-next"}
   | {type:"upload-abort"}
   | {type:"knowledge-list"}
+  | {type:"remember-show-reel-style"}
   | {type:"knowledge-search";query:string}
   | {type:"knowledge-read";id:string}
   | {type:"knowledge-save";title:string;collection:string;text:string;id?:string;revision?:number}

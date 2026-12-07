@@ -32,6 +32,33 @@ describe("review media store", () => {
     await fs.rm(mockPaths.episodesRoot, { recursive: true, force: true });
   });
 
+  it("reports recorded camera and mic names when only the project catalog was downloaded", async () => {
+    const { loadReviewMedia } = await import("./review-media-store");
+    const folder = path.join(mockPaths.episodesRoot, "catalog-only", "Session");
+    await fs.mkdir(folder, { recursive: true });
+    await fs.writeFile(path.join(folder, "proxy-catalog.json"), JSON.stringify({ assets: [
+      { id: "camera-2", sourceBytes: 4549661744 },
+      { id: "guest-mic", sourceBytes: 146688065 },
+      { id: "camera-3", sourceBytes: 0 }
+    ] }));
+    const inventory = await loadReviewMedia("catalog-only");
+    expect(inventory.hasPlayableProgram).toBe(false);
+    expect(inventory.missingRecordedTracks?.map(t => t.id)).toEqual(["camera-2", "guest-mic"]);
+  });
+
+  it("plays a downloaded local review video even when the original and streaming receipt are absent", async () => {
+    const { runFfmpeg } = await import("./ffmpeg-tools");
+    const { loadReviewMedia } = await import("./review-media-store");
+    const folder=path.join(mockPaths.episodesRoot,"offline-copy","Session","Proxies");
+    await fs.mkdir(folder,{recursive:true});
+    const video=path.join(folder,"program-review.mp4");
+    await runFfmpeg(["-y","-f","lavfi","-i","color=c=blue:size=160x90:rate=10","-t","0.5","-c:v","libx264",video]);
+    const result=await loadReviewMedia("offline-copy");
+    expect(result.hasPlayableProgram).toBe(true);
+    expect(result.program).toMatchObject({filePath:video,reviewProxyPath:video,isDownloadedReviewCopy:true,status:"ready"});
+    expect(result.cameras.every(camera=>camera.status==="missing")).toBe(true);
+  });
+
   it("loads real program, camera, and audio files from the episode folder", async () => {
     const { runFfmpeg } = await import("./ffmpeg-tools");
     const { loadReviewMedia } = await import("./review-media-store");

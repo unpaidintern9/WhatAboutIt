@@ -2,14 +2,47 @@ import {describe,expect,it} from "vitest";
 import {createTimelineDraft,undoTimelineEdit,getTimelineKeepRanges,setTimelineRange} from "./timeline";
 import type {ReviewMediaInventory} from "./review-media";
 import {planLocalRequest,applyLocalProposal} from "./studio-ai-local-planner";
+import {answerEditQuestion,editChoices} from "./studio-ai-edit-conversation";
 import {parseVerifiedLocalRequest} from "./studio-ai-v26-request";
 const draft={...createTimelineDraft({episodeId:"ep",durationMs:30000,deviceDefaults:{cameras:{camera2:"c"},microphones:{guestMic:"m"}}}),captions:[{id:"cue",startMs:1000,endMs:2000,text:"Exact words"}]};
 const base={status:"ready" as const,message:"Ready",sourceVersion:"v1",durationMs:30000,relativePath:"local"};
 const media:ReviewMediaInventory={episodeId:"ep",episodeFolder:"private",loadedAt:"now",hasPlayableProgram:true,message:"Ready",program:{...base,id:"program",label:"Program",kind:"program"},cameras:[{...base,id:"camera-2",label:"Camera 2",kind:"camera"}],audio:[{...base,id:"guest-mic",label:"Guest Mic",kind:"audio"}]};
 describe("bounded local natural-language edits",()=>{
  it("prepares multi-track changes, groups them in one undo, never mutates original",()=>{const p=planLocalRequest("Brighten camera two a little and clean up the guest's microphone",draft,media).proposal!;expect(p.actions).toHaveLength(2);const next=applyLocalProposal(draft,media,p);expect(next.tracks.find(t=>t.sourceAssetId==="camera-2")?.brightness).toBe(10);expect(next.tracks.find(t=>t.sourceAssetId==="guest-mic")?.noiseReduction).toBe(20);expect(undoTimelineEdit(next).tracks).toEqual(draft.tracks);expect(draft.history).toHaveLength(0);});
+ it("turns a plain HD request into a previewable, reversible camera finish",()=>{
+   const q=answerEditQuestion("Make this look as HD as possible",undefined,draft,media);
+   const action=answerEditQuestion("Camera 2",q.question,draft,media);
+   const proposal=planLocalRequest(action.command!,draft,media).proposal!;
+   const next=applyLocalProposal(draft,media,proposal);
+   expect(next.tracks.find(t=>t.sourceAssetId==="camera-2")).toMatchObject({denoise:8,sharpness:10,contrast:102,zoom:100});
+   expect(undoTimelineEdit(next).tracks).toEqual(draft.tracks);
+ });
+ it("offers a stronger finish from a conversational request and keeps framing",()=>{
+   const q=answerEditQuestion("we also need enhanced better",undefined,draft,media);
+   const action=answerEditQuestion("Camera 2",q.question,draft,media);
+   const proposal=planLocalRequest(action.command!,draft,media).proposal!;
+   expect(applyLocalProposal(draft,media,proposal).tracks.find(t=>t.sourceAssetId==="camera-2")).toMatchObject({sharpness:29,contrast:106,zoom:100});
+ });
  it("holds stale versions and changed source identity",()=>{const p=planLocalRequest("Brighten camera two",draft,media).proposal!;expect(()=>applyLocalProposal({...draft,version:draft.version+1},media,p)).toThrow();expect(()=>applyLocalProposal(draft,{...media,cameras:[{...media.cameras[0],sourceVersion:"v2"}]},p)).toThrow();});
  it("uses exact caption evidence and does not guess absent words or unsupported operations",()=>{expect(planLocalRequest('remove "Exact words"',draft,media).proposal?.actions).toHaveLength(1);expect(planLocalRequest('remove "not present"',draft,media).proposal).toBeUndefined();expect(planLocalRequest("delete all originals",draft,media).proposal).toBeUndefined();expect(planLocalRequest("find Exact words",draft,media).message).toContain("1 matching");});
+});
+
+describe("guided local edits",()=>{
+ it("uses the microphone selected in chat for the reviewed proposal",()=>{
+   const first=answerEditQuestion("fix the audio",undefined,draft,media);
+   const names=editChoices(first.question,draft,media);
+   expect(names).toHaveLength(1);
+   const next=answerEditQuestion(names[0],first.question,draft,media);
+   const result=answerEditQuestion("too loud",next.question,draft,media);
+   expect(planLocalRequest(result.command!,draft,media).proposal?.actions[0]).toMatchObject({kind:"gain",assetId:"guest-mic"});
+   expect(answerEditQuestion("too loud",next.question,draft,{...media,audio:[]}).command).toBeUndefined();
+ });
+ it("asks again for missing times and accepts a typed range",()=>{
+   const range=answerEditQuestion("Cut a section",undefined,draft,media).question;
+   expect(answerEditQuestion("somewhere near the end",range,draft,media).question).toEqual(range);
+   const command=answerEditQuestion("0:03 to 0:05",range,draft,media).command!;
+   expect(planLocalRequest(command,draft,media).proposal?.actions[0]).toMatchObject({kind:"range-cut",startMs:3000,endMs:5000});
+ });
 });
 
 describe("verified multi-operation local requests",()=>{
@@ -66,5 +99,39 @@ describe("Sprint 29 actual local timeline editing",()=>{
  it("preserves quoted caption text with command-like words",()=>{
   const d={...draft,captions:[{id:"quote",startMs:1000,endMs:2000,text:"yes; and cut that"}]};
   expect(planLocalRequest('remove "yes; and cut that"; set guest mic volume to 80%',d,media).proposal?.actions.map(a=>a.kind)).toEqual(["cut","gain"]);
+ });
+});
+
+describe("dialogue-directed local camera cuts", () => {
+  it("resolves quoted dialogue and a second instruction atomically", () => {
+    const answer = planLocalRequest('Start on Camera 2 when she says "Exact words", then cut to Camera 2 at 4 seconds',draft,media);
+    expect(answer.proposal?.actions).toMatchObject([{kind:"camera",timestampMs:1000},{kind:"camera",timestampMs:4000}]);
+    expect(planLocalRequest('Start on Camera 2 at 4 seconds, then cut to Camera 2 when she says "invented words"',draft,media).proposal).toBeUndefined();
+    const repeated = {...draft,captions:[...draft.captions,{...draft.captions[0],id:"another",startMs:6000,endMs:7000}]};
+    expect(planLocalRequest('Show Camera 2 when she says "Exact words"',repeated,media).message).toContain("more than once");
+  });
+});
+
+describe("cutting on spoken words",()=>{
+ const captions=[
+   {id:"a",startMs:1000,endMs:2600,speaker:"Susan",text:"Well, he took me"},
+   {id:"b",startMs:2600,endMs:4450,speaker:"Susan",text:"home in a buggy."},
+   {id:"c",startMs:6400,endMs:8100,speaker:"Morgan",text:"Home in a buggy?"}];
+ const episode={...draft,captions};
+ it("previews every affected caption and applies the source cut in one undo",()=>{
+   const answer=answerEditQuestion('Cut the part where Susan says “took me home”',undefined,episode,media);
+   expect(answer.text).toContain("Well, he took me home in a buggy.");
+   const proposal=planLocalRequest(answer.command!,episode,media).proposal!;
+   expect(proposal.actions[0]).toMatchObject({kind:"range-cut",startMs:1000,endMs:4450});
+   const edited=applyLocalProposal(episode,media,proposal);
+   expect(answerEditQuestion('Cut “took me home”',undefined,edited,media).command).toBeUndefined();
+   expect(getTimelineKeepRanges(undoTimelineEdit(edited))).toEqual(getTimelineKeepRanges(episode));
+ });
+ it("asks which occurrence to use and refuses stale choices",()=>{
+   const question=answerEditQuestion('Remove “home in a buggy”',undefined,episode,media).question;
+   expect(question?.step).toBe("quote-choice");
+   expect(answerEditQuestion("option 2",question,episode,media).command).toBe("cut 6.4 to 8.1");
+   expect(answerEditQuestion("2",question,{...episode,version:episode.version+1},media).command).toBeUndefined();
+   expect(answerEditQuestion('cut the part where Morgan says “took me home”',undefined,episode,media).command).toBeUndefined();
  });
 });

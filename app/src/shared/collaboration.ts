@@ -86,6 +86,8 @@ export interface CollaborationWorkspace {
   updatedAt: string;
 }
 
+export type CloudEpisodeMedia = "originals" | "review-copy" | "project-only";
+
 export interface CloudEpisodeSummary {
   id: string;
   title: string;
@@ -149,6 +151,8 @@ export interface CollaborationProjectSyncStatus {
 }
 
 export interface CollaborationSyncResult {
+  downloadMedia?: CloudEpisodeMedia;
+  streamingReview?: boolean;
   episodeId: string;
   uploadedAssets?: number;
   downloadedAssets?: number;
