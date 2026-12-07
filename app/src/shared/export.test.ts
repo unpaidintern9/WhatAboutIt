@@ -62,6 +62,6 @@ describe("export jobs", () => {
   it("sets default export settings", () => {
     expect(defaultExportSettings.defaultExportFolder).toBe("Exports");
     expect(defaultExportSettings.defaultExportType).toBe("full-episode-video");
-    expect(defaultExportSettings.qualityPreset).toBe("standard");
+    expect(defaultExportSettings.qualityPreset).toBe("high");
   });
 });

@@ -33,7 +33,7 @@ export interface RecordingDriveCheck {
 }
 
 export function recordingCaptureBytesPerSecond(cameraCount: number, microphoneCount: number, quality?: "balanced" | "high") {
-  return (Math.max(1, cameraCount) * (quality === "high" ? 16_000_000 : 8_000_000) + microphoneCount * 48000 * 24) / 8;
+  return (Math.max(1, cameraCount) * (quality === "balanced" ? 8_000_000 : 16_000_000) + microphoneCount * 48000 * 24) / 8;
 }
 
 export interface RecordingStorageAssessment {
@@ -53,7 +53,7 @@ export function assessRecordingStorage(input: {
   captureQuality?: "balanced" | "high";
 }): RecordingStorageAssessment {
   const estimatedMinutes = Math.max(5, input.estimatedMinutes);
-  const bitsPerCamera = input.captureQuality === "high" ? 16_000_000 : 8_000_000;
+  const bitsPerCamera = input.captureQuality === "balanced" ? 8_000_000 : 16_000_000;
   const programBitsPerSecond = input.cameraCount === 0 ? bitsPerCamera : 0;
   const cameraBitsPerSecond = input.cameraCount * bitsPerCamera;
   const microphoneBitsPerSecond = input.microphoneCount * 48000 * 24;

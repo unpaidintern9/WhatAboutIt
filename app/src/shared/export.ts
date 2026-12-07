@@ -126,7 +126,7 @@ export interface ExportSummary {
 export const defaultExportSettings: ExportSettings = {
   defaultExportFolder: "Exports",
   defaultExportType: "full-episode-video",
-  qualityPreset: "standard"
+  qualityPreset: "high"
 };
 
 export const exportTypeLabels: Record<ExportType, { title: string; description: string; locked?: boolean }> = {

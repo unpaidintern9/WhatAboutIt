@@ -1,12 +1,20 @@
 import { runCaptureYieldingWork } from "./media-work-scheduler";
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs/promises";
+import path from "node:path";
 import { promisify } from "node:util";
 import ffmpegInstaller from "@ffmpeg-installer/ffmpeg";
 import ffprobeInstaller from "@ffprobe-installer/ffprobe";
 import type { MediaToolsStatus } from "../shared/export";
 
 const execFileAsync = promisify(execFile);
+
+// Node can open a long Windows path that the bundled FFmpeg binaries cannot
+// open in ordinary DOS notation. Only transform standalone filesystem paths.
+export function mediaToolPath(arg: string) {
+  return process.platform === "win32" && arg.length >= 248 && /^(?:[A-Za-z]:[\\/]|\\\\)/.test(arg)
+    ? path.toNamespacedPath(arg) : arg;
+}
 
 export interface MediaTools {
   ffmpegPath: string;
@@ -124,7 +132,7 @@ export async function runFfmpegWithProgress(
 
   let reportedProgress = 0;
   return runCaptureYieldingWork((attemptSignal) => new Promise<FfmpegRunResult>((resolve, reject) => {
-    const child = spawn(resolvedTools.ffmpegPath, ["-threads", "2", "-filter_threads", "1", "-filter_complex_threads", "1", "-progress", "pipe:1", "-nostats", ...args.slice(0, -1), "-threads", "2", ...args.slice(-1)], {
+    const child = spawn(resolvedTools.ffmpegPath, ["-threads", "2", "-filter_threads", "1", "-filter_complex_threads", "1", "-progress", "pipe:1", "-nostats", ...args.slice(0, -1).map(mediaToolPath), "-threads", "2", ...args.slice(-1).map(mediaToolPath)], {
       windowsHide: true
     });
     let stdout = "";
@@ -177,7 +185,7 @@ export async function runFfmpegWithProgress(
 
 export async function runFfprobe(args: string[], tools?: MediaTools): Promise<FfmpegRunResult> {
   const resolvedTools = tools ?? (await requireMediaTools());
-  const result = await execFileAsync(resolvedTools.ffprobePath, args, { maxBuffer: 1024 * 1024 * 8 });
+  const result = await execFileAsync(resolvedTools.ffprobePath, args.map(mediaToolPath), { maxBuffer: 1024 * 1024 * 8 });
   return { stdout: result.stdout, stderr: result.stderr };
 }
 

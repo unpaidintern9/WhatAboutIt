@@ -192,7 +192,7 @@ export function DeviceSetupWizard({
           ) : (
             <div className="camera-setup-content">
               <label className="device-select capture-quality-control">Recording quality
-                <select aria-label="Recording quality" value={defaults.captureQuality ?? "balanced"} onChange={(event) => onDefaultsChange({ ...defaults, captureQuality: event.target.value === "high" ? "high" : "balanced" })}>
+                <select aria-label="Recording quality" value={defaults.captureQuality ?? "high"} onChange={(event) => onDefaultsChange({ ...defaults, captureQuality: event.target.value === "high" ? "high" : "balanced" })}>
                   <option value="balanced">Balanced · up to 720p / 30 fps · 8 Mbps</option><option value="high">High · up to 1080p / 30 fps · 16 Mbps</option>
                 </select>
               </label>

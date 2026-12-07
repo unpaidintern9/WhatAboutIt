@@ -82,7 +82,7 @@ const numberedMicrophoneInputs = microphoneInputChannelOptions
   .filter((channel): channel is Exclude<MicrophoneInputChannel, "mix"> => channel !== "mix");
 
 export const defaultDeviceDefaults: DeviceDefaults = {
-  captureQuality: "balanced",
+  captureQuality: "high",
   cameras: {},
   cameraMicrophones: {
     camera1: "morganMic",
@@ -133,7 +133,7 @@ export function reconnectMicrophoneSelections(defaults: DeviceDefaults, devices:
 
 export function withDeviceDefaults(settings: StudioSettings): StudioSettings {
   const mergedDefaults: DeviceDefaults = {
-    captureQuality: settings.deviceDefaults?.captureQuality ?? "balanced",
+    captureQuality: settings.deviceDefaults?.captureQuality ?? "high",
     cameras: {
       ...defaultDeviceDefaults.cameras,
       ...settings.deviceDefaults?.cameras

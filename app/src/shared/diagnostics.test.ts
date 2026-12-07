@@ -7,7 +7,8 @@ describe("recording storage assessment", () => {
       status: { message: "Storage check ready", availableBytes: 100 * 1024 ** 3 },
       cameraCount: 3,
       microphoneCount: 3,
-      estimatedMinutes: 120
+      estimatedMinutes: 120,
+      captureQuality: "balanced"
     });
 
     expect(assessment.ready).toBe(true);
@@ -24,7 +25,7 @@ describe("recording storage assessment", () => {
     [119 * 1024 ** 3, true, true],
     [120 * 1024 ** 3, true, false]
   ])("assesses %s available bytes for recording", (availableBytes, ready, caution) => {
-    const assessment = assessRecordingStorage({ status: { message: "Storage check ready", availableBytes }, cameraCount: 3, microphoneCount: 2, estimatedMinutes: 120 });
+    const assessment = assessRecordingStorage({ status: { message: "Storage check ready", availableBytes }, cameraCount: 3, microphoneCount: 2, estimatedMinutes: 120, captureQuality: "balanced" });
     expect(assessment.ready).toBe(ready);
     expect(Boolean(assessment.caution)).toBe(caution);
   });
@@ -37,7 +38,7 @@ describe("recording storage assessment", () => {
   });
 
   it("blocks when free space cannot be verified", () => {
-    const assessment = assessRecordingStorage({ cameraCount: 3, microphoneCount: 2, estimatedMinutes: 120 });
+    const assessment = assessRecordingStorage({ cameraCount: 3, microphoneCount: 2, estimatedMinutes: 120, captureQuality: "balanced" });
     expect(assessment.ready).toBe(false);
     expect(assessment.message).toContain("could not be verified");
   });

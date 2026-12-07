@@ -643,6 +643,7 @@ export function RecordingStudio({
           <details className="recording-check-details">
             <summary>Inputs & storage{remainingMinutes !== undefined ? ` · about ${remainingMinutes} min available` : ""}</summary>
             <p>{readinessMessage ?? "Check each assigned input before recording."}</p>
+            {isRecording && snapshot.health?.sources.some(source => source.videoSize) && <p>{snapshot.health.sources.filter(source => source.videoSize).map(source => `${source.target === "program" ? "Program" : source.target}: ${source.videoSize}`).join(" · ")}</p>}
             {isRecording && <p>{(pendingBytes / 1024 / 1024).toFixed(1)} MB waiting for disk · {snapshot.health?.sources.filter((source) => !source.active).length ?? 0} sources need attention</p>}
             {driveCheck && <small>Short write test at {new Date(driveCheck.checkedAt).toLocaleTimeString()}</small>}
           </details>
