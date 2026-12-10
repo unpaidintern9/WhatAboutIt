@@ -7,6 +7,7 @@ import {terminalExecution} from "../../shared/studio-ai-production";
 import {StudioAiLocalTools,type LocalToolsProps} from "./StudioAiLocalTools";
 import {StudioAiProductionPanel} from "./StudioAiProductionPanel";
 import {StudioAiLocalChat} from "./StudioAiLocalChat";
+import {cloudEpisodeContext,localReelIntent} from "../../shared/studio-ai-source-route";
 import {StudioAiDirectionOptions} from "./StudioAiDirectionOptions";
 import {directionSuffix,type DirectionIntent} from "../../shared/studio-ai-v26-direction";
 import {StudioAiProducerDetails} from "./StudioAiProducerDetails";
@@ -45,6 +46,8 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
   const [reference,setReference]=useState("");
   const [runRef,setRunRef]=useState("");
   const [cloudEpisode,setCloudEpisode]=useState<Episode>();
+  const [localReelRequest,setLocalReelRequest]=useState<{id:number;text:string}>();
+  const localReelSerial=useRef(0);
   const [useEpisode,setUseEpisode]=useState(true);
   const [query,setQuery]=useState("");
   const [historyQuery,setHistoryQuery]=useState("");
@@ -56,19 +59,20 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
   const [error,setError]=useState("");
   const mounted=useRef(true), running=useRef(false), follow=useRef(true);
   const thread=useRef<HTMLDivElement>(null),composer=useRef<HTMLTextAreaElement>(null);
-  const selectedEpisode=embedded?episode:cloudEpisode??episode;
+  const selectedEpisode=cloudEpisode??episode;
   useEffect(()=>{setBrief(undefined);setDirection({});},[selectedEpisode?.id,state?.conversationId,localMode]);
-  const [localOnlyId,setLocalOnlyId]=useState<string>();
+  const [verifiedCloudId,setVerifiedCloudId]=useState<string>();
   useEffect(()=>{
     const id=selectedEpisode?.id;
+    setVerifiedCloudId(undefined);
     if(localMode||!state?.signedIn||!id||cloudEpisode?.id===id||!window.studio?.listCloudEpisodes)return;
     let current=true;
     void window.studio.listCloudEpisodes().then(rows=>{
-      if(current)setLocalOnlyId(rows.some(row=>row.id===id)?undefined:id);
-    }).catch(()=>{ /* Keep context selectable when the collaboration catalog is offline. */ });
+      if(current&&rows.some(row=>row.id===id))setVerifiedCloudId(id);
+    }).catch(()=>{ /* Cloud context requires a positive catalog match. */ });
     return ()=>{current=false;};
   },[selectedEpisode?.id,cloudEpisode?.id,localMode,state?.signedIn]);
-  const contextEpisode=selectedEpisode?.id===localOnlyId ? undefined : selectedEpisode;
+  const contextEpisode=cloudEpisodeContext(selectedEpisode,cloudEpisode,verifiedCloudId);
   const differentEpisode=embedded&&!!state?.restoredEpisodeId&&state.restoredEpisodeId!==episode?.id;
   const runActive=!!state?.execution&&!terminalExecution(state.execution.status);
   const locked=busy||!!state?.pending||runActive||!!state?.approvalPending;
@@ -130,7 +134,8 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
     if(locked||!state?.signedIn)return;
     void(async()=>{if(state.conversationId){if(!window.confirm("Start a separate chat for the selected local text?"))return;const v=await act({type:"new"});if(!v||v.error)return;}setCloudEpisode(undefined);setUseEpisode(false);setUploadId(undefined);setResultId(undefined);setDirection({});setIndexable(false);setMessage(text);setLocalMode(false);setPanel(undefined);composer.current?.focus();})();
   }
-  function ask(text:string){setBrief(undefined);setUploadId(undefined);setResultId(undefined);setMessage(text);if(selectedEpisode)setUseEpisode(true);setPanel(undefined);setLocalMode(false);composer.current?.focus();}
+  function routeLocalReel(text:string){setLocalReelRequest({id:++localReelSerial.current,text});setBrief(undefined);setUploadId(undefined);setResultId(undefined);setMessage("");setPanel(undefined);setLocalMode(true);}
+  function ask(text:string){if(localTools?.episode&&!contextEpisode&&localReelIntent(text)){routeLocalReel(text);return;}setBrief(undefined);setUploadId(undefined);setResultId(undefined);setMessage(text);if(contextEpisode)setUseEpisode(true);setPanel(undefined);setLocalMode(false);composer.current?.focus();}
   function selectResult(id:string){if(locked)return;setUploadId(undefined);if(message.trim()&&!window.confirm("Replace the unsent message?"))return;setResultId(id);setUseEpisode(false);setMessage("Make another version of this edit: ");setPanel(undefined);setLocalMode(false);composer.current?.focus();}
   function openResult(r:AiResultReference){setPanel(undefined);dispatch(r.type==="execution"?{type:"execution",executionId:r.id}:r.type==="job"?{type:"job",jobId:r.id}:{type:"prepared",episodeId:r.id});}
   function answerBrief(value:string){
@@ -145,8 +150,10 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
   const briefQuestion=brief && briefs[brief.goal].questions[brief.answers.length];
   const status=sending?"Sending your message…":error||state?.error||(waiting?state?.notice:state?.policyState&&!state.available?state.policyState.reason:undefined);
   const outgoing=message+(state?.cameraDirectionAvailable?directionSuffix(direction):"");
-  const canSend=outgoing.length<=4000&&!!state?.signedIn&&(state.available||!state.policyState)&&!locked&&!state.historyCursor&&!differentEpisode&&!!message.trim();
+  const localReelRequestReady=!!localTools?.episode&&!contextEpisode&&localReelIntent(outgoing);
+  const canSend=outgoing.length<=4000&&!!message.trim()&&!locked&&(localReelRequestReady||!!state?.signedIn&&(state.available||!state.policyState)&&!state.historyCursor&&!differentEpisode);
   function submitMessage() {
+    if(localTools?.episode&&!contextEpisode&&localReelIntent(outgoing)){routeLocalReel(outgoing);return;}
     if(!canSend)return;
     if(briefQuestion){answerBrief(message);return;}
     const goal=!brief && requestedBrief(message);
@@ -208,7 +215,7 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
       {state.preferences?.map((p,i)=><p key={i}><strong>{p.category}</strong> · {p.summary}</p>)}
       </>:<p className="studio-ai-subtle">Sign in to manage cloud memory and saved conversations. Local editing does not require AI access.</p>}
     </section>}
-    {localMode&&localTools?<StudioAiLocalChat key={localTools.episode?.id??"none"} tools={localTools} showTools={embedded?panel==="settings":undefined} invoke={act} directInvoke={invoke} signedIn={!!state?.signedIn} accountScope={state?.accountScope} onAskShared={state?.signedIn&&!locked?stageLocalPrompt:undefined}/>:!invoke||!state?.signedIn?<div className="studio-ai-signin">
+    {localMode&&localTools?<StudioAiLocalChat key={(localTools.episode?.id??"none")+":"+(localReelRequest?.id??0)} tools={localTools} showTools={embedded?panel==="settings":undefined} invoke={act} directInvoke={invoke} signedIn={!!state?.signedIn} accountScope={state?.accountScope} initialReelRequest={localReelRequest?.text} onAskShared={state?.signedIn&&!locked?stageLocalPrompt:undefined}/>:!invoke||!state?.signedIn?<div className="studio-ai-signin">
       <h3>What are we creating today?</h3>
       <p>Use local recordings without an AI connection, or connect to your private assistant.</p>
       {invoke&&<button type="button" className="studio-ai-primary" disabled={busy} onClick={()=>dispatch({type:"login"})}>{busy?"Connecting…":"Sign in to Studio AI"}</button>}
@@ -236,7 +243,7 @@ export function StudioAiAssistant({invoke,episode,localTools,embedded=false}:Pro
       </div>
       {status&&<div className="studio-ai-status" role={!sending&&(error||state.error)?"alert":"status"}><span>{status}</span>{!sending&&!waiting&&!state.available&&<button type="button" disabled={busy} onClick={()=>dispatch({type:"refresh"})}>Check connection</button>}{waiting&&<button type="button" disabled={busy} onClick={()=>{if(monitoring)setMonitoring(false);else{setMonitoring(true);dispatch(state.pending?{type:"poll"}:{type:"execution"});}}}>{monitoring?"Pause updates":"Check status"}</button>}</div>}
       {state.cameraDirectionAvailable&&(!embedded||panel==="settings")&&<StudioAiDirectionOptions value={direction} onChange={setDirection} busy={locked} maxSeconds={state.maxSourceSeconds}/>}
-      {selectedEpisode && selectedEpisode.id===localOnlyId && !state.localEpisode && <small className="studio-ai-subtle">This episode is local. Use Local files to choose what to share.</small>}
+      {selectedEpisode && !contextEpisode && !state.localEpisode && <small className="studio-ai-subtle">This episode is local. Use Local files to choose what to share.</small>}
       {state.localEpisode&&<p className="studio-ai-subtle">Shared local episode: {state.localEpisode.title??localTools?.episode?.title??"current Review recording"}. {state.localEpisode.coverage.complete?"Supplied transcript covers the episode.":"Only explicitly shared evidence is available."} Native proposals appear in Local files → Verified edits; no media upload or automatic apply.</p>}
       <form className="studio-ai-composer" onSubmit={e=>{e.preventDefault();submitMessage();}}>
         <textarea ref={composer} readOnly={sending} aria-label="Message" rows={1} value={message} maxLength={briefQuestion?1200:4000} onChange={e=>setMessage(e.target.value)} placeholder={briefQuestion?"Type your answer…":embedded?"Ask about this episode…":"What do you want to create?"} onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();if(canSend)e.currentTarget.form?.requestSubmit();}}}/>

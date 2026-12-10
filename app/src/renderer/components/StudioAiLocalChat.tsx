@@ -9,8 +9,8 @@ import {editingDiagnostics} from "../../shared/studio-ai-diagnostics";
 import {selectedTranscriptQuestion} from "../../shared/studio-ai-selected-context";
 import { answerEditQuestion, editChoices, type EditQuestion } from "../../shared/studio-ai-edit-conversation";
 type Line={role:"user"|"assistant";text:string};
-export function StudioAiLocalChat({tools,invoke,directInvoke,signedIn=false,accountScope,onAskShared,showTools}:{tools:LocalToolsProps;invoke?:(command:StudioAiCommand)=>Promise<StudioAiSnapshot|undefined>;directInvoke?:(command:StudioAiCommand)=>Promise<StudioAiSnapshot|undefined>;signedIn?:boolean;accountScope?:string;showTools?:boolean;onAskShared?:(text:string)=>void}){
- const [verified,setVerified]=useState(false),[reels,setReels]=useState(false),[applied,setApplied]=useState<number>(),[reelPrompt,setReelPrompt]=useState(""),[diagnosticOutcome,setDiagnosticOutcome]=useState("idle"),[verifiedPrompt,setVerifiedPrompt]=useState("");
+export function StudioAiLocalChat({tools,invoke,directInvoke,signedIn=false,accountScope,onAskShared,showTools,initialReelRequest}:{tools:LocalToolsProps;invoke?:(command:StudioAiCommand)=>Promise<StudioAiSnapshot|undefined>;directInvoke?:(command:StudioAiCommand)=>Promise<StudioAiSnapshot|undefined>;signedIn?:boolean;accountScope?:string;showTools?:boolean;onAskShared?:(text:string)=>void;initialReelRequest?:string}){
+ const [verified,setVerified]=useState(false),[reels,setReels]=useState(!!initialReelRequest),[applied,setApplied]=useState<number>(),[reelPrompt,setReelPrompt]=useState(initialReelRequest??""),[diagnosticOutcome,setDiagnosticOutcome]=useState("idle"),[verifiedPrompt,setVerifiedPrompt]=useState("");
  const [message,setMessage]=useState(""),[lines,setLines]=useState<Line[]>([]),[proposal,setProposal]=useState<LocalProposal>(),[preview,setPreview]=useState<ReviewMediaTreatmentPreview>(),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
  const [modelRequest,setModelRequest]=useState("");
  const [question,setQuestion]=useState<EditQuestion>();
@@ -23,7 +23,7 @@ export function StudioAiLocalChat({tools,invoke,directInvoke,signedIn=false,acco
  const diagnosticReport=editingDiagnostics({appVersion:tools.appVersion,episodeId:tools.episode?.id,draft,media,loading:tools.loading,disabled:tools.disabled,saved:tools.saved,saveFailed:tools.saveFailed,signedIn,mode:reels?"reels":verified?"verified":"quick",outcome:diagnosticOutcome});
  const savedExact=applied!==undefined&&tools.saved===true&&draft?.version===applied&&!draft.hasUnsavedChanges;
  const stale=!!proposal&&(!ready||draft?.version!==proposal.draftVersion||draft.episodeId!==proposal.episodeId||!media||localIdentity(media)!==proposal.sourceIdentity);
- useEffect(()=>{epoch.current++;setModelRequest("");setQuestion(undefined);setMessage("");setLines([]);setApplied(undefined);setDiagnosticOutcome("idle");setVerifiedPrompt("");setReelPrompt("");setProposal(undefined);setPreview(undefined);setNotice("");setBusy(false);},[tools.episode?.id]);
+ useEffect(()=>{epoch.current++;setModelRequest("");setQuestion(undefined);setMessage("");setLines([]);setApplied(undefined);setDiagnosticOutcome("idle");setVerifiedPrompt("");setReelPrompt(initialReelRequest??"");setReels(!!initialReelRequest);setProposal(undefined);setPreview(undefined);setNotice("");setBusy(false);},[tools.episode?.id,initialReelRequest]);
  useEffect(()=>{if(thread.current)thread.current.scrollTop=thread.current.scrollHeight;},[lines.length,proposal]);
  useEffect(()=>()=>{epoch.current++;},[]);
  function send(input=message) {

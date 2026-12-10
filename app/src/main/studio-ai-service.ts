@@ -138,6 +138,7 @@ class DesktopAi {
       if(response.status===429||response.status===503){
         this.retryNotBefore=Math.max(this.retryNotBefore,retryDeadline(response.headers.get("retry-after")));
       }
+      if(response.status===404&&path.startsWith("/v1/studio/episodes/"))throw new Error("This episode is not in the cloud library. Use Studio's local reel tool in Review for a local recording.");
       throw new StudioGatewayError(response.status);
     }
     if (Number(response.headers.get("content-length") ?? 0) > 2000000) throw new Error("AI response exceeded its size limit.");
